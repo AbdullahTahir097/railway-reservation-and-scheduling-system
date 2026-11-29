@@ -625,6 +625,178 @@ public:
     }
 };
 
+// ---------- stations graph ----------
+const int MAX_STATIONS = 20;
+const int RATE_PER_KM = 3;       // fare in Rs for every km
+const int FAR = 1000000;         // a very big distance, used by Dijkstra as "not reached yet"
+
+// the railway network: stations are nodes, tracks are edges with a distance in km
+// stored as an adjacency matrix (2D array)
+class StationGraph {
+public:
+    string names[MAX_STATIONS];
+    int graph[MAX_STATIONS][MAX_STATIONS];   // km between two stations, 0 means no direct track
+    int count;                               // how many stations there are
+
+    StationGraph() {
+        count = 0;
+        for (int i = 0; i < MAX_STATIONS; i++) {
+            for (int j = 0; j < MAX_STATIONS; j++) {
+                graph[i][j] = 0;
+            }
+        }
+    }
+
+    // find the number of a station from its name, returns -1 if not found
+    int findStation(string name) {
+        for (int i = 0; i < count; i++) {
+            if (names[i] == name) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    // add a station, returns its number (or -1 if the graph is full)
+    int addStation(string name) {
+        int pos = findStation(name);
+        if (pos != -1) {
+            return pos;
+        }
+        if (count == MAX_STATIONS) {
+            return -1;
+        }
+        names[count] = name;
+        count++;
+        return count - 1;
+    }
+
+    // add a track between two stations (works in both directions)
+    void addTrack(int a, int b, int km) {
+        graph[a][b] = km;
+        graph[b][a] = km;
+    }
+
+    // print every station with the stations it is directly connected to
+    void display() {
+        for (int i = 0; i < count; i++) {
+            cout << names[i] << ": ";
+            bool first = true;
+            for (int j = 0; j < count; j++) {
+                if (graph[i][j] != 0) {
+                    if (first == false) cout << ", ";
+                    cout << names[j] << " (" << graph[i][j] << " km)";
+                    first = false;
+                }
+            }
+            if (first == true) cout << "no tracks";
+            cout << endl;
+        }
+    }
+
+    // print the route by going back through previous[] (recursion)
+    void printPath(int previous[], int node) {
+        if (previous[node] != -1) {
+            printPath(previous, previous[node]);
+            cout << " -> ";
+        }
+        cout << names[node];
+    }
+
+    // add up the km of the route (recursion)
+    int pathDistance(int previous[], int node) {
+        if (previous[node] == -1) {
+            return 0;
+        }
+        return graph[previous[node]][node] + pathDistance(previous, previous[node]);
+    }
+
+    // count the tracks used by the route (recursion)
+    int pathTracks(int previous[], int node) {
+        if (previous[node] == -1) {
+            return 0;
+        }
+        return 1 + pathTracks(previous, previous[node]);
+    }
+
+    // BFS: finds the route with the fewest tracks
+    // returns the distance of that route in km, or -1 if there is no route
+    int bfs(int start, int target, int previous[]) {
+        bool visited[MAX_STATIONS];
+        int queue[MAX_STATIONS];     // queue made with an array
+        int front = 0;
+        int rear = 0;
+
+        for (int i = 0; i < count; i++) {
+            visited[i] = false;
+            previous[i] = -1;
+        }
+
+        visited[start] = true;
+        queue[rear++] = start;
+
+        while (front < rear) {
+            int current = queue[front++];
+            if (current == target) {
+                break;
+            }
+            for (int next = 0; next < count; next++) {
+                if (graph[current][next] != 0 && visited[next] == false) {
+                    visited[next] = true;
+                    previous[next] = current;
+                    queue[rear++] = next;
+                }
+            }
+        }
+
+        if (visited[target] == false) {
+            return -1;
+        }
+        return pathDistance(previous, target);
+    }
+
+    // Dijkstra: finds the route with the shortest distance in km
+    // returns the distance, or -1 if there is no route
+    int dijkstra(int start, int target, int previous[]) {
+        int dist[MAX_STATIONS];
+        bool done[MAX_STATIONS];
+
+        for (int i = 0; i < count; i++) {
+            dist[i] = FAR;
+            done[i] = false;
+            previous[i] = -1;
+        }
+        dist[start] = 0;
+
+        for (int round = 0; round < count; round++) {
+            // pick the station that is not finished and has the smallest distance so far
+            int u = -1;
+            for (int i = 0; i < count; i++) {
+                if (done[i] == false && (u == -1 || dist[i] < dist[u])) {
+                    u = i;
+                }
+            }
+            if (u == -1 || dist[u] == FAR) {
+                break;
+            }
+            done[u] = true;
+
+            // check if going through u gives a shorter way to its neighbours
+            for (int v = 0; v < count; v++) {
+                if (graph[u][v] != 0 && done[v] == false && dist[u] + graph[u][v] < dist[v]) {
+                    dist[v] = dist[u] + graph[u][v];
+                    previous[v] = u;
+                }
+            }
+        }
+
+        if (dist[target] == FAR) {
+            return -1;
+        }
+        return dist[target];
+    }
+};
+
 // show the waiting list for every train
 // the queues are indexed by train id, so sorting the trains does not mix them up
 void showWaitingLists(Train trains[], int trainCount, WaitingQueue waitQueues[]) {
@@ -884,6 +1056,95 @@ void loadUsers(UserMap &users) {
     in.close();
 }
 
+// write the stations and tracks into data/stations.txt and data/tracks.txt
+void saveStations(StationGraph &g) {
+    ofstream out1("data/stations.txt");
+    ofstream out2("data/tracks.txt");
+    if (!out1 || !out2) {
+        cout << "Could not save stations (is there a data folder?)" << endl;
+        return;
+    }
+    for (int i = 0; i < g.count; i++) {
+        out1 << g.names[i] << endl;
+    }
+    for (int i = 0; i < g.count; i++) {
+        for (int j = i + 1; j < g.count; j++) {
+            if (g.graph[i][j] != 0) {
+                out2 << g.names[i] << "|" << g.names[j] << "|" << g.graph[i][j] << endl;
+            }
+        }
+    }
+    out1.close();
+    out2.close();
+}
+
+// read the stations and tracks from the files
+// if there are no files yet, start with the default network and save it
+void loadStations(StationGraph &g) {
+    ifstream in1("data/stations.txt");
+    if (in1) {
+        string name;
+        while (getline(in1, name)) {
+            if (name != "") {
+                g.addStation(name);
+            }
+        }
+        in1.close();
+    }
+
+    ifstream in2("data/tracks.txt");
+    if (in2) {
+        string nameA, nameB, kmText;
+        while (getline(in2, nameA, '|')) {
+            getline(in2, nameB, '|');
+            getline(in2, kmText);
+            int a = g.findStation(nameA);
+            int b = g.findStation(nameB);
+            if (a != -1 && b != -1) {
+                g.addTrack(a, b, stoi(kmText));
+            }
+        }
+        in2.close();
+    }
+
+    if (g.count == 0) {
+        g.addStation("Karachi");
+        g.addStation("Hyderabad");
+        g.addStation("Sukkur");
+        g.addStation("Multan");
+        g.addStation("Faisalabad");
+        g.addStation("Lahore");
+        g.addStation("Rawalpindi");
+        g.addStation("Peshawar");
+
+        g.addTrack(g.findStation("Karachi"), g.findStation("Hyderabad"), 165);
+        g.addTrack(g.findStation("Hyderabad"), g.findStation("Sukkur"), 300);
+        g.addTrack(g.findStation("Sukkur"), g.findStation("Multan"), 390);
+        g.addTrack(g.findStation("Multan"), g.findStation("Faisalabad"), 240);
+        g.addTrack(g.findStation("Multan"), g.findStation("Lahore"), 400);
+        g.addTrack(g.findStation("Faisalabad"), g.findStation("Lahore"), 150);
+        g.addTrack(g.findStation("Lahore"), g.findStation("Rawalpindi"), 290);
+        g.addTrack(g.findStation("Rawalpindi"), g.findStation("Peshawar"), 170);
+        saveStations(g);
+    }
+}
+
+// calculate every train's fare: distance of the shortest route x rate per km
+// trains whose stations are not in the graph keep their old fare
+void updateFares(Train trains[], int trainCount, StationGraph &railMap) {
+    for (int i = 0; i < trainCount; i++) {
+        int a = railMap.findStation(trains[i].source);
+        int b = railMap.findStation(trains[i].destination);
+        if (a != -1 && b != -1) {
+            int previous[MAX_STATIONS];
+            int km = railMap.dijkstra(a, b, previous);
+            if (km != -1) {
+                trains[i].fare = km * RATE_PER_KM;
+            }
+        }
+    }
+}
+
 // save everything (called after every booking, cancel and undo)
 void saveData(Train trains[], int count, TicketList &list) {
     saveTrains(trains, count);
@@ -947,8 +1208,56 @@ User* loginUser(UserMap &users) {
     return u;
 }
 
+// find a route between two stations and show the distance and fare estimate
+void findRoute(StationGraph &railMap) {
+    string from, to;
+    int type;
+    cout << "From: ";
+    cin >> from;
+    cout << "To: ";
+    cin >> to;
+
+    int a = railMap.findStation(from);
+    int b = railMap.findStation(to);
+    if (a == -1 || b == -1) {
+        cout << "Station not found" << endl;
+        return;
+    }
+    if (a == b) {
+        cout << "Choose two different stations" << endl;
+        return;
+    }
+
+    cout << "1. Fewest stops" << endl;
+    cout << "2. Shortest distance" << endl;
+    cout << "Enter choice: ";
+    cin >> type;
+
+    int previous[MAX_STATIONS];
+    int km;
+    if (type == 1) {
+        km = railMap.bfs(a, b, previous);
+    } else if (type == 2) {
+        km = railMap.dijkstra(a, b, previous);
+    } else {
+        cout << "Invalid choice" << endl;
+        return;
+    }
+
+    if (km == -1) {
+        cout << "No route found" << endl;
+        return;
+    }
+    cout << "Route: ";
+    railMap.printPath(previous, b);
+    cout << endl;
+    cout << "Tracks: " << railMap.pathTracks(previous, b) << endl;
+    cout << "Distance: " << km << " km" << endl;
+    cout << "Fare estimate: Rs " << km * RATE_PER_KM << endl;
+}
+
 // menu for a logged in passenger
-void passengerMenu(User* me, Train trains[], int count, TicketList &tickets, WaitingQueue waitQueues[], UndoStack &undoStack, int &nextPnr) {
+void passengerMenu(User* me, Train trains[], int count, TicketList &tickets, WaitingQueue waitQueues[], UndoStack &undoStack, int &nextPnr, StationGraph &railMap) {
     int choice = -1;
     while (choice != 0) {
         cout << endl;
@@ -963,6 +1272,8 @@ void passengerMenu(User* me, Train trains[], int count, TicketList &tickets, Wai
         cout << "8. Cancel my ticket" << endl;
         cout << "9. Undo my last booking" << endl;
         cout << "10. View undo history" << endl;
+        cout << "11. View stations and tracks" << endl;
+        cout << "12. Find a route" << endl;
         cout << "0. Logout" << endl;
         cout << "Enter your choice: ";
         cin >> choice;
@@ -1009,6 +1320,10 @@ void passengerMenu(User* me, Train trains[], int count, TicketList &tickets, Wai
         } else if (choice == 10) {
             cout << "\n--- Undo History (most recent first) ---" << endl;
             undoStack.display();
+        } else if (choice == 11) {
+            railMap.display();
+        } else if (choice == 12) {
+            findRoute(railMap);
         } else if (choice == 0) {
             cout << "Logged out" << endl;
         } else {
@@ -1018,7 +1333,7 @@ void passengerMenu(User* me, Train trains[], int count, TicketList &tickets, Wai
 }
 
 // menu for the admin
-void adminMenu(Train trains[], int count, TicketList &tickets, WaitingQueue waitQueues[], UndoStack &undoStack, UserMap &users) {
+void adminMenu(Train trains[], int count, TicketList &tickets, WaitingQueue waitQueues[], UndoStack &undoStack, UserMap &users, StationGraph &railMap) {
     int choice = -1;
     while (choice != 0) {
         cout << endl;
@@ -1030,6 +1345,7 @@ void adminMenu(Train trains[], int count, TicketList &tickets, WaitingQueue wait
         cout << "5. Cancel any ticket" << endl;
         cout << "6. Delete a passenger account" << endl;
         cout << "7. View PNR hash map" << endl;
+        cout << "8. View stations and tracks" << endl;
         cout << "0. Logout" << endl;
         cout << "Enter your choice: ";
         cin >> choice;
@@ -1061,6 +1377,8 @@ void adminMenu(Train trains[], int count, TicketList &tickets, WaitingQueue wait
             }
         } else if (choice == 7) {
             tickets.displayHash();
+        } else if (choice == 8) {
+            railMap.display();
         } else if (choice == 0) {
             cout << "Logged out" << endl;
         } else {
@@ -1091,6 +1409,12 @@ int main() {
     loadTickets(tickets, waitQueues, nextPnr);
     loadUsers(users);
 
+    // load the stations and tracks (or create the default ones), then calculate the fares
+    StationGraph railMap;
+    loadStations(railMap);
+    updateFares(trains, count, railMap);
+    saveTrains(trains, count);
+
     // the admin account is built into the program
     User admin;
     admin.name = "System Admin";
@@ -1120,15 +1444,15 @@ int main() {
                 }
                 // check the role and show the right menu
                 if (me->role == "ADMIN") {
-                    adminMenu(trains, count, tickets, waitQueues, undoStack, users);
+                    adminMenu(trains, count, tickets, waitQueues, undoStack, users, railMap);
                 } else {
-                    passengerMenu(me, trains, count, tickets, waitQueues, undoStack, nextPnr);
+                    passengerMenu(me, trains, count, tickets, waitQueues, undoStack, nextPnr, railMap);
                 }
             }
         } else if (choice == 0) {
             cout << "Goodbye" << endl;
         } else {
-            cout << "Invalid choice, try again!!" << endl;
+            cout << "Invalid choice, try again" << endl;
         }
     }
     return 0;
