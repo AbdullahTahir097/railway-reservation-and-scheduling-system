@@ -990,6 +990,269 @@ public:
     }
 };
 
+// ---------- doubly linked list: the stations on a train's route ----------
+class RouteNode {
+public:
+    string station;
+    int km;            // distance from the first station
+    RouteNode* next;
+    RouteNode* prev;
+};
+
+class RouteList {
+public:
+    RouteNode* head;
+    RouteNode* tail;
+
+    RouteList() {
+        head = NULL;
+        tail = NULL;
+    }
+
+    // add a station at the end of the route
+    void addStation(string station, int km) {
+        RouteNode* newNode = new RouteNode;
+        newNode->station = station;
+        newNode->km = km;
+        newNode->next = NULL;
+        newNode->prev = tail;
+        if (head == NULL) {
+            head = newNode;
+        } else {
+            tail->next = newNode;
+        }
+        tail = newNode;
+    }
+
+    // print the route from the first station to the last (using next)
+    void showForward() {
+        RouteNode* temp = head;
+        while (temp != NULL) {
+            cout << temp->station << " (" << temp->km << " km)";
+            if (temp->next != NULL) cout << " -> ";
+            temp = temp->next;
+        }
+        cout << endl;
+    }
+
+    // print the route from the last station back to the first (using prev)
+    void showBackward() {
+        RouteNode* temp = tail;
+        while (temp != NULL) {
+            cout << temp->station << " (" << temp->km << " km)";
+            if (temp->prev != NULL) cout << " -> ";
+            temp = temp->prev;
+        }
+        cout << endl;
+    }
+
+    // delete all the nodes
+    void clear() {
+        RouteNode* temp = head;
+        while (temp != NULL) {
+            RouteNode* toDelete = temp;
+            temp = temp->next;
+            delete toDelete;
+        }
+        head = NULL;
+        tail = NULL;
+    }
+};
+
+// ---------- circular linked list: departures that repeat every day ----------
+class DepartureNode {
+public:
+    int trainId;
+    string name;
+    int departure;       // HHMM
+    DepartureNode* next;
+};
+
+// after the last departure of the day the list goes back to the first one
+class DepartureCircle {
+public:
+    DepartureNode* head;
+    int size;
+
+    DepartureCircle() {
+        head = NULL;
+        size = 0;
+    }
+
+    // insert a departure and keep the circle sorted by time
+    void insertSorted(int trainId, string name, int departure) {
+        DepartureNode* newNode = new DepartureNode;
+        newNode->trainId = trainId;
+        newNode->name = name;
+        newNode->departure = departure;
+        size++;
+
+        if (head == NULL) {
+            head = newNode;
+            newNode->next = newNode;      // points to itself
+            return;
+        }
+        // earlier than the first one: becomes the new head
+        if (departure < head->departure) {
+            DepartureNode* last = head;
+            while (last->next != head) {
+                last = last->next;
+            }
+            newNode->next = head;
+            last->next = newNode;
+            head = newNode;
+            return;
+        }
+        // otherwise go forward until the next one is later (or we are back at the head)
+        DepartureNode* temp = head;
+        while (temp->next != head && temp->next->departure <= departure) {
+            temp = temp->next;
+        }
+        newNode->next = temp->next;
+        temp->next = newNode;
+    }
+
+    // delete all the nodes
+    void clear() {
+        if (head == NULL) {
+            return;
+        }
+        DepartureNode* temp = head->next;
+        while (temp != head) {
+            DepartureNode* toDelete = temp;
+            temp = temp->next;
+            delete toDelete;
+        }
+        delete head;
+        head = NULL;
+        size = 0;
+    }
+};
+
+// ---------- stack made with an array: recent route searches ----------
+const int HISTORY_SIZE = 5;
+
+class SearchStack {
+public:
+    string items[HISTORY_SIZE];
+    int top;                      // index of the top item, -1 when empty
+
+    SearchStack() {
+        top = -1;
+    }
+
+    bool isEmpty() {
+        return top == -1;
+    }
+
+    bool isFull() {
+        return top == HISTORY_SIZE - 1;
+    }
+
+    // push a search on top, if the stack is full the oldest one is dropped
+    void push(string item) {
+        if (isFull()) {
+            for (int i = 1; i < HISTORY_SIZE; i++) {
+                items[i - 1] = items[i];
+            }
+            top--;
+        }
+        top++;
+        items[top] = item;
+    }
+
+    // remove and return the top item
+    string pop() {
+        string item = items[top];
+        top--;
+        return item;
+    }
+
+    // print from the newest search to the oldest
+    void display() {
+        if (isEmpty()) {
+            cout << "  (no searches yet)" << endl;
+            return;
+        }
+        for (int i = top; i >= 0; i--) {
+            cout << "  " << items[i] << endl;
+        }
+    }
+};
+
+// ---------- queue made with an array: messages waiting for a passenger ----------
+const int QUEUE_SIZE = 20;
+
+class Notification {
+public:
+    string username;
+    string message;
+};
+
+// circular array queue: front and rear wrap around to the start of the array
+class NotificationQueue {
+public:
+    Notification items[QUEUE_SIZE];
+    int front;
+    int rear;
+    int size;
+
+    NotificationQueue() {
+        front = 0;
+        rear = 0;
+        size = 0;
+    }
+
+    bool isEmpty() {
+        return size == 0;
+    }
+
+    bool isFull() {
+        return size == QUEUE_SIZE;
+    }
+
+    // add a message at the back, returns false if the queue is full
+    bool enqueue(string username, string message) {
+        if (isFull()) {
+            return false;
+        }
+        items[rear].username = username;
+        items[rear].message = message;
+        rear = (rear + 1) % QUEUE_SIZE;
+        size++;
+        return true;
+    }
+
+    // remove and return the message at the front
+    Notification dequeue() {
+        Notification n = items[front];
+        front = (front + 1) % QUEUE_SIZE;
+        size--;
+        return n;
+    }
+
+    // show and remove the messages of one passenger, the others go back in the same order
+    void deliver(string username) {
+        int total = size;
+        bool shownHeader = false;
+        for (int i = 0; i < total; i++) {
+            Notification n = dequeue();
+            if (n.username == username) {
+                if (shownHeader == false) {
+                    cout << "--- You have new messages ---" << endl;
+                    shownHeader = true;
+                }
+                cout << "  * " << n.message << endl;
+            } else {
+                enqueue(n.username, n.message);
+            }
+        }
+    }
+};
+
+// one queue for the whole program
+NotificationQueue notifications;
+
 // show the waiting list for every train
 // the queues are indexed by train id, so sorting the trains does not mix them up
 void showWaitingLists(Train trains[], int trainCount, WaitingQueue waitQueues[]) {
@@ -1064,6 +1327,7 @@ void cancelTicket(Train trains[], int trainCount, TicketList &list, WaitingQueue
             if (promoted != NULL) {
                 promoted->status = "CONFIRMED";
                 cout << "PNR " << promotedPnr << " has been promoted from waiting list to CONFIRMED" << endl;
+                notifications.enqueue(promoted->owner, "Your ticket PNR " + to_string(promotedPnr) + " moved from the waiting list to CONFIRMED");
             }
         } else {
             // no one waiting, seat goes back to the train
@@ -1104,6 +1368,7 @@ void undoLastBooking(Train trains[], int trainCount, TicketList &list, WaitingQu
             if (promoted != NULL) {
                 promoted->status = "CONFIRMED";
                 cout << "PNR " << promotedPnr << " has been promoted from waiting list to CONFIRMED" << endl;
+                notifications.enqueue(promoted->owner, "Your ticket PNR " + to_string(promotedPnr) + " moved from the waiting list to CONFIRMED");
             }
         } else {
             trains[pos].seats++;
@@ -1488,7 +1753,7 @@ void showMyTicketsInsertionSorted(TicketList &tickets, string owner) {
 }
 
 // find a route between two stations and show the distance and fare estimate
-void findRoute(StationGraph &railMap) {
+void findRoute(StationGraph &railMap, SearchStack &history) {
     string from, to;
     int type;
     cout << "From: ";
@@ -1533,10 +1798,147 @@ void findRoute(StationGraph &railMap) {
     cout << "Tracks: " << railMap.pathTracks(previous, b) << endl;
     cout << "Distance: " << km << " km" << endl;
     cout << "Fare estimate: Rs " << km * RATE_PER_KM << endl;
+
+    // remember this search
+    string kind = "shortest distance";
+    if (type == 1) {
+        kind = "fewest stops";
+    }
+    history.push(from + " to " + to + " (" + kind + ", " + to_string(km) + " km)");
+}
+
+// print a time like 915 as 09:15
+void showTime(int t) {
+    int h = t / 100;
+    int m = t % 100;
+    if (h < 10) cout << "0";
+    cout << h << ":";
+    if (m < 10) cout << "0";
+    cout << m;
+}
+
+// build the route list: the stations before this one first, then this one (recursion)
+void buildRoute(RouteList &route, StationGraph &railMap, int previous[], int node) {
+    if (previous[node] != -1) {
+        buildRoute(route, railMap, previous, previous[node]);
+    }
+    route.addStation(railMap.names[node], railMap.pathDistance(previous, node));
+}
+
+// show the stations of a train and move forward and backward through them
+void viewTrainRoute(Train trains[], int trainCount, StationGraph &railMap) {
+    int id;
+    cout << "Enter train id: ";
+    cin >> id;
+    int pos = linearSearch(trains, trainCount, id);
+    if (pos == -1) {
+        cout << "Train not found" << endl;
+        return;
+    }
+    int a = railMap.findStation(trains[pos].source);
+    int b = railMap.findStation(trains[pos].destination);
+    if (a == -1 || b == -1) {
+        cout << "This train's stations are not on the map" << endl;
+        return;
+    }
+    int previous[MAX_STATIONS];
+    if (railMap.dijkstra(a, b, previous) == -1) {
+        cout << "No route found for this train" << endl;
+        return;
+    }
+
+    RouteList route;
+    buildRoute(route, railMap, previous, b);
+
+    cout << trains[pos].name << ": " << trains[pos].source << " to " << trains[pos].destination << endl;
+    RouteNode* current = route.head;
+    char key = 'x';
+    while (key != 'q') {
+        cout << "You are at: " << current->station << " (" << current->km << " km from start)" << endl;
+        cout << "n = next station, p = previous station, l = list route, b = list backwards, q = quit: ";
+        cin >> key;
+        if (key == 'n') {
+            if (current->next == NULL) {
+                cout << "This is the last station" << endl;
+            } else {
+                current = current->next;
+            }
+        } else if (key == 'p') {
+            if (current->prev == NULL) {
+                cout << "This is the first station" << endl;
+            } else {
+                current = current->prev;
+            }
+        } else if (key == 'l') {
+            route.showForward();
+        } else if (key == 'b') {
+            route.showBackward();
+        } else if (key != 'q') {
+            cout << "Invalid key" << endl;
+        }
+    }
+    route.clear();
+}
+
+// show the next 3 departures after a given time, it goes around to the next day (circular list)
+void showNextDepartures(Train trains[], int trainCount) {
+    int time;
+    cout << "Enter the time as HHMM (for example 1430): ";
+    cin >> time;
+    if (time < 0 || time > 2359 || time % 100 > 59) {
+        cout << "Invalid time" << endl;
+        return;
+    }
+
+    DepartureCircle circle;
+    for (int i = 0; i < trainCount; i++) {
+        circle.insertSorted(trains[i].id, trains[i].name, trains[i].departure);
+    }
+    if (circle.head == NULL) {
+        cout << "No trains" << endl;
+        return;
+    }
+
+    // find the first departure at or after this time, if there is none we go around to the head
+    DepartureNode* start = circle.head;
+    bool nextDay = true;
+    DepartureNode* temp = circle.head;
+    for (int i = 0; i < circle.size; i++) {
+        if (temp->departure >= time) {
+            start = temp;
+            nextDay = false;
+            break;
+        }
+        temp = temp->next;
+    }
+
+    int howMany = 3;
+    if (circle.size < howMany) {
+        howMany = circle.size;
+    }
+    cout << "Next departures after ";
+    showTime(time);
+    cout << ":" << endl;
+    DepartureNode* p = start;
+    for (int i = 0; i < howMany; i++) {
+        cout << "  " << p->name << " (train " << p->trainId << ") at ";
+        showTime(p->departure);
+        if (nextDay) {
+            cout << " (next day)";
+        }
+        cout << endl;
+        // going from the last departure to the first one means a new day starts
+        if (p->next->departure < p->departure) {
+            nextDay = true;
+        }
+        p = p->next;
+    }
+    circle.clear();
 }
 
 // menu for a logged in passenger
 void passengerMenu(User* me, Train trains[], int count, TicketList &tickets, WaitingQueue waitQueues[], UndoStack &undoStack, int &nextPnr, StationGraph &railMap) {
+    SearchStack history;      // recent route searches of this login
     int choice = -1;
     while (choice != 0) {
         cout << endl;
@@ -1554,6 +1956,10 @@ void passengerMenu(User* me, Train trains[], int count, TicketList &tickets, Wai
         cout << "11. View stations and tracks" << endl;
         cout << "12. Find a route" << endl;
         cout << "13. View my tickets sorted by fare" << endl;
+        cout << "14. View a train's route (next / previous station)" << endl;
+        cout << "15. Find the next departing trains after a time" << endl;
+        cout << "16. View my recent route searches" << endl;
+        cout << "17. Remove my last route search" << endl;
         cout << "0. Logout" << endl;
         cout << "Enter your choice: ";
         cin >> choice;
@@ -1603,9 +2009,22 @@ void passengerMenu(User* me, Train trains[], int count, TicketList &tickets, Wai
         } else if (choice == 11) {
             railMap.display();
         } else if (choice == 12) {
-            findRoute(railMap);
+            findRoute(railMap, history);
         } else if (choice == 13) {
             showMyTicketsInsertionSorted(tickets, me->username);
+        } else if (choice == 14) {
+            viewTrainRoute(trains, count, railMap);
+        } else if (choice == 15) {
+            showNextDepartures(trains, count);
+        } else if (choice == 16) {
+            cout << "Recent route searches (newest first):" << endl;
+            history.display();
+        } else if (choice == 17) {
+            if (history.isEmpty()) {
+                cout << "No searches to remove" << endl;
+            } else {
+                cout << "Removed: " << history.pop() << endl;
+            }
         } else if (choice == 0) {
             cout << "Logged out" << endl;
         } else {
@@ -1739,6 +2158,8 @@ int main() {
         } else if (choice == 2) {
             User* me = loginUser(users);
             if (me != NULL) {
+                // show the messages that were waiting for this user
+                notifications.deliver(me->username);
                 // undo history belongs to one login, so start with an empty stack
                 while (!undoStack.isEmpty()) {
                     undoStack.pop();
