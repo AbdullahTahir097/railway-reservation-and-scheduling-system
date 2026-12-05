@@ -1,0 +1,4 @@
+1|Green Line|Karachi|Rawalpindi|600|4605|3
+2|Tezgam|Karachi|Peshawar|1830|5115|2
+3|Awam Express|Lahore|Peshawar|915|1380|1
+4|Shalimar|Multan|Lahore|745|1170|4
