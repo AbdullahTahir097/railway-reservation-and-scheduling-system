@@ -3,6 +3,19 @@
 #include <fstream>
 using namespace std;
 
+// read a whole number from the user
+// if the user types letters instead, it clears the input and returns -1 (so the program does not get stuck)
+int readNumber() {
+    int x;
+    cin >> x;
+    if (cin.fail()) {
+        cin.clear();
+        cin.ignore(1000, '\n');
+        return -1;
+    }
+    return x;
+}
+
 class Train {
 public:
     int id;
@@ -1430,7 +1443,7 @@ int chooseSeat(TicketList &list, int trainId, string trainName, int capacity) {
 void viewSeatMap(Train trains[], int trainCount, TicketList &list) {
     int id;
     cout << "Enter train id: ";
-    cin >> id;
+    id = readNumber();
     int pos = linearSearch(trains, trainCount, id);
     if (pos == -1) {
         cout << "Train not found" << endl;
@@ -1447,7 +1460,7 @@ void viewSeatMap(Train trains[], int trainCount, TicketList &list) {
 void bookTicket(Train trains[], int trainCount, TicketList &list, int &nextPnr, WaitingQueue waitQueues[], UndoStack &undoStack, User* me) {
     int id;
     cout << "Enter train id: ";
-    cin >> id;
+    id = readNumber();
 
     int pos = linearSearch(trains, trainCount, id);
     if (pos == -1) {
@@ -1461,7 +1474,7 @@ void bookTicket(Train trains[], int trainCount, TicketList &list, int &nextPnr, 
     cout << "1. Economy (Rs " << baseFare << ")" << endl;
     cout << "2. Business (Rs " << baseFare * 3 / 2 << ")" << endl;
     cout << "Choose class: ";
-    cin >> classChoice;
+    classChoice = readNumber();
     string travelClass = "ECONOMY";
     int fare = baseFare;
     if (classChoice == 2) {
@@ -1509,7 +1522,7 @@ void bookTicket(Train trains[], int trainCount, TicketList &list, int &nextPnr, 
 void cancelTicket(Train trains[], int trainCount, TicketList &list, WaitingQueue waitQueues[], UndoStack &undoStack, string requiredOwner) {
     int pnr;
     cout << "Enter PNR: ";
-    cin >> pnr;
+    pnr = readNumber();
 
     Ticket* t = list.findByPnr(pnr);
     if (t == NULL) {
@@ -1994,7 +2007,7 @@ void findRoute(StationGraph &railMap, SearchStack &history) {
     cout << "1. Fewest stops" << endl;
     cout << "2. Shortest distance" << endl;
     cout << "Enter choice: ";
-    cin >> type;
+    type = readNumber();
 
     int previous[MAX_STATIONS];
     int km;
@@ -2048,7 +2061,7 @@ void buildRoute(RouteList &route, StationGraph &railMap, int previous[], int nod
 void viewTrainRoute(Train trains[], int trainCount, StationGraph &railMap) {
     int id;
     cout << "Enter train id: ";
-    cin >> id;
+    id = readNumber();
     int pos = linearSearch(trains, trainCount, id);
     if (pos == -1) {
         cout << "Train not found" << endl;
@@ -2103,7 +2116,7 @@ void viewTrainRoute(Train trains[], int trainCount, StationGraph &railMap) {
 void showNextDepartures(Train trains[], int trainCount) {
     int time;
     cout << "Enter the time as HHMM (for example 1430): ";
-    cin >> time;
+    time = readNumber();
     if (time < 0 || time > 2359 || time % 100 > 59) {
         cout << "Invalid time" << endl;
         return;
@@ -2155,6 +2168,41 @@ void showNextDepartures(Train trains[], int trainCount) {
     circle.clear();
 }
 
+// find a train by its id: sort a copy of the trains by id, then use binary search
+void findTrainById(Train trains[], int trainCount) {
+    int id;
+    cout << "Enter train id: ";
+    id = readNumber();
+
+    // binary search needs a sorted array, so we sort a copy by id (the real list stays as it is)
+    const int MAX_COPY = 50;
+    Train copy[MAX_COPY];
+    int n = trainCount;
+    if (n > MAX_COPY) {
+        n = MAX_COPY;
+    }
+    for (int i = 0; i < n; i++) {
+        copy[i] = trains[i];
+    }
+    for (int i = 0; i < n - 1; i++) {
+        for (int j = 0; j < n - i - 1; j++) {
+            if (copy[j].id > copy[j + 1].id) {
+                Train temp = copy[j];
+                copy[j] = copy[j + 1];
+                copy[j + 1] = temp;
+            }
+        }
+    }
+
+    int pos = binarySearch(copy, n, id);
+    if (pos == -1) {
+        cout << "Train not found" << endl;
+    } else {
+        cout << "Found: ";
+        copy[pos].display();
+    }
+}
+
 // menu for a logged in passenger
 void passengerMenu(User* me, Train trains[], int count, TicketList &tickets, WaitingQueue waitQueues[], UndoStack &undoStack, int &nextPnr, StationGraph &railMap) {
     SearchStack history;      // recent route searches of this login
@@ -2180,9 +2228,10 @@ void passengerMenu(User* me, Train trains[], int count, TicketList &tickets, Wai
         cout << "16. View my recent route searches" << endl;
         cout << "17. Remove my last route search" << endl;
         cout << "18. View a train's seat map" << endl;
+        cout << "19. Find a train by its id (binary search)" << endl;
         cout << "0. Logout" << endl;
         cout << "Enter your choice: ";
-        cin >> choice;
+        choice = readNumber();
 
         if (choice == 1) {
             showAll(trains, count);
@@ -2207,7 +2256,7 @@ void passengerMenu(User* me, Train trains[], int count, TicketList &tickets, Wai
         } else if (choice == 7) {
             int pnr;
             cout << "Enter PNR: ";
-            cin >> pnr;
+            pnr = readNumber();
             Ticket* t = tickets.findByPnr(pnr);
             if (t == NULL || t->owner != me->username) {
                 cout << "Ticket not found" << endl;
@@ -2247,6 +2296,8 @@ void passengerMenu(User* me, Train trains[], int count, TicketList &tickets, Wai
             }
         } else if (choice == 18) {
             viewSeatMap(trains, count, tickets);
+        } else if (choice == 19) {
+            findTrainById(trains, count);
         } else if (choice == 0) {
             cout << "Logged out" << endl;
         } else {
@@ -2278,9 +2329,9 @@ void addTrain(Train trains[], int &count, int maxTrains, StationGraph &railMap) 
     cout << "Destination station: ";
     cin >> destination;
     cout << "Departure time (HHMM, for example 1430): ";
-    cin >> departure;
+    departure = readNumber();
     cout << "Number of seats: ";
-    cin >> seats;
+    seats = readNumber();
 
     if (name == "" || hasBar(name)) {
         cout << "Invalid name. It cannot be empty or contain the | character." << endl;
@@ -2330,7 +2381,7 @@ void addTrain(Train trains[], int &count, int maxTrains, StationGraph &railMap) 
 void removeTrain(Train trains[], int &count, TicketList &tickets) {
     int id;
     cout << "Enter the train id to remove: ";
-    cin >> id;
+    id = readNumber();
 
     int pos = linearSearch(trains, count, id);
     if (pos == -1) {
@@ -2382,7 +2433,7 @@ void addTrackByAdmin(StationGraph &railMap, Train trains[], int trainCount) {
     cout << "Second station: ";
     cin >> to;
     cout << "Distance in km: ";
-    cin >> km;
+    km = readNumber();
 
     int a = railMap.findStation(from);
     int b = railMap.findStation(to);
@@ -2522,7 +2573,7 @@ void adminMenu(Train trains[], int &count, int maxTrains, TicketList &tickets, W
         cout << "17. Most booked trains report" << endl;
         cout << "0. Logout" << endl;
         cout << "Enter your choice: ";
-        cin >> choice;
+        choice = readNumber();
 
         if (choice == 1) {
             showAll(trains, count);
@@ -2633,7 +2684,7 @@ int main() {
         cout << "2. Login" << endl;
         cout << "0. Exit" << endl;
         cout << "Enter your choice: ";
-        cin >> choice;
+        choice = readNumber();
 
         if (choice == 1) {
             registerUser(users);
