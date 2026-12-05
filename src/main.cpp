@@ -117,6 +117,9 @@ public:
 // number of buckets in the PNR hash map (a prime number)
 const int HASH_SIZE = 101;
 
+// most tickets the sorted views can hold
+const int MAX_TICKETS = 500;
+
 // one node inside a hash bucket: a PNR and a pointer to that ticket
 class HashNode {
 public:
@@ -243,6 +246,21 @@ public:
                  << " | " << temp->status << endl;
             temp = temp->next;
         }
+    }
+
+    // copy the tickets into an array so they can be sorted
+    // owner "" means all tickets, returns how many were copied
+    int toArray(Ticket* arr[], int maxSize, string owner) {
+        int n = 0;
+        Ticket* temp = head;
+        while (temp != NULL && n < maxSize) {
+            if (owner == "" || temp->owner == owner) {
+                arr[n] = temp;
+                n++;
+            }
+            temp = temp->next;
+        }
+        return n;
     }
 
     // print only the tickets booked by one passenger
@@ -521,6 +539,185 @@ public:
     }
 };
 
+// one node of the passenger tree
+class PassengerNode {
+public:
+    string username;
+    string name;
+    PassengerNode* left;
+    PassengerNode* right;
+};
+
+// binary search tree of passengers, sorted by username
+// smaller usernames go to the left, bigger ones to the right
+class PassengerTree {
+public:
+    PassengerNode* root;
+
+    PassengerTree() {
+        root = NULL;
+    }
+
+    // recursive insert, returns the root of this part of the tree
+    PassengerNode* insertNode(PassengerNode* node, string username, string name) {
+        if (node == NULL) {
+            PassengerNode* newNode = new PassengerNode;
+            newNode->username = username;
+            newNode->name = name;
+            newNode->left = NULL;
+            newNode->right = NULL;
+            return newNode;
+        }
+        if (username < node->username) {
+            node->left = insertNode(node->left, username, name);
+        } else if (username > node->username) {
+            node->right = insertNode(node->right, username, name);
+        }
+        return node;
+    }
+
+    void insert(string username, string name) {
+        root = insertNode(root, username, name);
+    }
+
+    // recursive search, steps counts how many nodes were checked
+    PassengerNode* searchNode(PassengerNode* node, string username, int &steps) {
+        if (node == NULL) {
+            return NULL;
+        }
+        steps++;
+        if (username == node->username) {
+            return node;
+        }
+        if (username < node->username) {
+            return searchNode(node->left, username, steps);
+        }
+        return searchNode(node->right, username, steps);
+    }
+
+    PassengerNode* search(string username, int &steps) {
+        steps = 0;
+        return searchNode(root, username, steps);
+    }
+
+    // the smallest node in a tree is the one furthest to the left
+    PassengerNode* minNode(PassengerNode* node) {
+        while (node->left != NULL) {
+            node = node->left;
+        }
+        return node;
+    }
+
+    // recursive delete, returns the root of this part of the tree
+    PassengerNode* deleteNode(PassengerNode* node, string username) {
+        if (node == NULL) {
+            return NULL;
+        }
+        if (username < node->username) {
+            node->left = deleteNode(node->left, username);
+        } else if (username > node->username) {
+            node->right = deleteNode(node->right, username);
+        } else {
+            // found the node to delete
+            if (node->left == NULL) {
+                PassengerNode* rightPart = node->right;
+                delete node;
+                return rightPart;
+            }
+            if (node->right == NULL) {
+                PassengerNode* leftPart = node->left;
+                delete node;
+                return leftPart;
+            }
+            // two children: copy the smallest node of the right side here, then delete that one
+            PassengerNode* smallest = minNode(node->right);
+            node->username = smallest->username;
+            node->name = smallest->name;
+            node->right = deleteNode(node->right, node->username);
+        }
+        return node;
+    }
+
+    void remove(string username) {
+        root = deleteNode(root, username);
+    }
+
+    // inorder: left, node, right (gives sorted order)
+    void inorderNode(PassengerNode* node) {
+        if (node == NULL) {
+            return;
+        }
+        inorderNode(node->left);
+        cout << "  " << node->name << " | username: " << node->username << endl;
+        inorderNode(node->right);
+    }
+
+    void inorder() {
+        inorderNode(root);
+    }
+
+    // the three traversals below only print the usernames
+    void inorderNames(PassengerNode* node) {
+        if (node == NULL) return;
+        inorderNames(node->left);
+        cout << node->username << " ";
+        inorderNames(node->right);
+    }
+
+    // preorder: node, left, right
+    void preorderNames(PassengerNode* node) {
+        if (node == NULL) return;
+        cout << node->username << " ";
+        preorderNames(node->left);
+        preorderNames(node->right);
+    }
+
+    // postorder: left, right, node
+    void postorderNames(PassengerNode* node) {
+        if (node == NULL) return;
+        postorderNames(node->left);
+        postorderNames(node->right);
+        cout << node->username << " ";
+    }
+
+    // height = number of levels in the tree
+    int height(PassengerNode* node) {
+        if (node == NULL) {
+            return 0;
+        }
+        int leftHeight = height(node->left);
+        int rightHeight = height(node->right);
+        if (leftHeight > rightHeight) {
+            return leftHeight + 1;
+        }
+        return rightHeight + 1;
+    }
+
+    int countNodes(PassengerNode* node) {
+        if (node == NULL) {
+            return 0;
+        }
+        return 1 + countNodes(node->left) + countNodes(node->right);
+    }
+
+    void showTraversals() {
+        if (root == NULL) {
+            cout << "No passengers registered" << endl;
+            return;
+        }
+        cout << "Inorder   (sorted):  ";
+        inorderNames(root);
+        cout << endl;
+        cout << "Preorder:            ";
+        preorderNames(root);
+        cout << endl;
+        cout << "Postorder:           ";
+        postorderNames(root);
+        cout << endl;
+        cout << "Tree height: " << height(root) << ", passengers: " << countNodes(root) << endl;
+    }
+};
+
 // number of buckets in the users hash map
 const int USER_TABLE_SIZE = 13;
 
@@ -543,6 +740,7 @@ public:
 class UserMap {
 public:
     UserNode* table[USER_TABLE_SIZE];
+    PassengerTree tree;   // passengers sorted by username (BST), kept in sync with the hash map
 
     UserMap() {
         for (int i = 0; i < USER_TABLE_SIZE; i++) {
@@ -582,6 +780,9 @@ public:
         newNode->user = u;
         newNode->next = table[index];
         table[index] = newNode;
+        if (u.role == "PASSENGER") {
+            tree.insert(u.username, u.name);
+        }
         return true;
     }
 
@@ -598,6 +799,7 @@ public:
                     prev->next = cur->next;
                 }
                 delete cur;
+                tree.remove(username);
                 return true;
             }
             prev = cur;
@@ -606,29 +808,20 @@ public:
         return false;
     }
 
-    // print all passengers (not the admin)
+    // print all passengers sorted by username (inorder traversal of the tree)
     void displayPassengers() {
-        int total = 0;
-        for (int i = 0; i < USER_TABLE_SIZE; i++) {
-            UserNode* temp = table[i];
-            while (temp != NULL) {
-                if (temp->user.role == "PASSENGER") {
-                    cout << temp->user.name << " | username: " << temp->user.username << endl;
-                    total++;
-                }
-                temp = temp->next;
-            }
-        }
-        if (total == 0) {
+        if (tree.root == NULL) {
             cout << "No passengers registered" << endl;
+            return;
         }
+        tree.inorder();
     }
 };
 
 // ---------- stations graph ----------
 const int MAX_STATIONS = 20;
 const int RATE_PER_KM = 3;       // fare in Rs for every km
-const int FAR = 1000000;         // a very big distance, used by Dijkstra as "not reached yet"
+const int BIG_DIST = 1000000;         // a very big distance, used by Dijkstra as "not reached yet"
 
 // the railway network: stations are nodes, tracks are edges with a distance in km
 // stored as an adjacency matrix (2D array)
@@ -762,7 +955,7 @@ public:
         bool done[MAX_STATIONS];
 
         for (int i = 0; i < count; i++) {
-            dist[i] = FAR;
+            dist[i] = BIG_DIST;
             done[i] = false;
             previous[i] = -1;
         }
@@ -776,7 +969,7 @@ public:
                     u = i;
                 }
             }
-            if (u == -1 || dist[u] == FAR) {
+            if (u == -1 || dist[u] == BIG_DIST) {
                 break;
             }
             done[u] = true;
@@ -790,7 +983,7 @@ public:
             }
         }
 
-        if (dist[target] == FAR) {
+        if (dist[target] == BIG_DIST) {
             return -1;
         }
         return dist[target];
@@ -1208,6 +1401,92 @@ User* loginUser(UserMap &users) {
     return u;
 }
 
+// print one ticket
+void printTicket(Ticket* t) {
+    cout << "PNR " << t->pnr << " | " << t->passengerName
+         << " | Train " << t->trainId << " | " << t->source
+         << " to " << t->destination << " | Rs " << t->fare
+         << " | " << t->status << endl;
+}
+
+// merge two sorted parts of arr: left..mid and mid+1..right (sorted by fare)
+void mergeParts(Ticket* arr[], Ticket* temp[], int left, int mid, int right) {
+    int i = left;
+    int j = mid + 1;
+    int k = left;
+    while (i <= mid && j <= right) {
+        if (arr[i]->fare <= arr[j]->fare) {
+            temp[k++] = arr[i++];
+        } else {
+            temp[k++] = arr[j++];
+        }
+    }
+    while (i <= mid) {
+        temp[k++] = arr[i++];
+    }
+    while (j <= right) {
+        temp[k++] = arr[j++];
+    }
+    for (int x = left; x <= right; x++) {
+        arr[x] = temp[x];
+    }
+}
+
+// merge sort (recursion): sort the left half, sort the right half, then merge them
+void mergeSort(Ticket* arr[], Ticket* temp[], int left, int right) {
+    if (left >= right) {
+        return;
+    }
+    int mid = (left + right) / 2;
+    mergeSort(arr, temp, left, mid);
+    mergeSort(arr, temp, mid + 1, right);
+    mergeParts(arr, temp, left, mid, right);
+}
+
+// insertion sort by fare: take each ticket and slide it back into the right place
+void insertionSortByFare(Ticket* arr[], int n) {
+    for (int i = 1; i < n; i++) {
+        Ticket* key = arr[i];
+        int j = i - 1;
+        while (j >= 0 && arr[j]->fare > key->fare) {
+            arr[j + 1] = arr[j];
+            j--;
+        }
+        arr[j + 1] = key;
+    }
+}
+
+// admin: all tickets, lowest fare first (merge sort, because the list can be long)
+void showAllTicketsMergeSorted(TicketList &tickets) {
+    Ticket* arr[MAX_TICKETS];
+    Ticket* temp[MAX_TICKETS];
+    int n = tickets.toArray(arr, MAX_TICKETS, "");
+    if (n == 0) {
+        cout << "No tickets" << endl;
+        return;
+    }
+    mergeSort(arr, temp, 0, n - 1);
+    cout << "All tickets sorted by fare (lowest first):" << endl;
+    for (int i = 0; i < n; i++) {
+        printTicket(arr[i]);
+    }
+}
+
+// passenger: own tickets, lowest fare first (insertion sort, because the list is short)
+void showMyTicketsInsertionSorted(TicketList &tickets, string owner) {
+    Ticket* arr[MAX_TICKETS];
+    int n = tickets.toArray(arr, MAX_TICKETS, owner);
+    if (n == 0) {
+        cout << "You have no tickets" << endl;
+        return;
+    }
+    insertionSortByFare(arr, n);
+    cout << "Your tickets sorted by fare (lowest first):" << endl;
+    for (int i = 0; i < n; i++) {
+        printTicket(arr[i]);
+    }
+}
+
 // find a route between two stations and show the distance and fare estimate
 void findRoute(StationGraph &railMap) {
     string from, to;
@@ -1274,6 +1553,7 @@ void passengerMenu(User* me, Train trains[], int count, TicketList &tickets, Wai
         cout << "10. View undo history" << endl;
         cout << "11. View stations and tracks" << endl;
         cout << "12. Find a route" << endl;
+        cout << "13. View my tickets sorted by fare" << endl;
         cout << "0. Logout" << endl;
         cout << "Enter your choice: ";
         cin >> choice;
@@ -1324,6 +1604,8 @@ void passengerMenu(User* me, Train trains[], int count, TicketList &tickets, Wai
             railMap.display();
         } else if (choice == 12) {
             findRoute(railMap);
+        } else if (choice == 13) {
+            showMyTicketsInsertionSorted(tickets, me->username);
         } else if (choice == 0) {
             cout << "Logged out" << endl;
         } else {
@@ -1341,11 +1623,14 @@ void adminMenu(Train trains[], int count, TicketList &tickets, WaitingQueue wait
         cout << "1. View all trains" << endl;
         cout << "2. View all tickets" << endl;
         cout << "3. View waiting lists" << endl;
-        cout << "4. View all passengers" << endl;
+        cout << "4. View all passengers (sorted by username)" << endl;
         cout << "5. Cancel any ticket" << endl;
         cout << "6. Delete a passenger account" << endl;
         cout << "7. View PNR hash map" << endl;
         cout << "8. View stations and tracks" << endl;
+        cout << "9. Search a passenger by username" << endl;
+        cout << "10. View passenger tree (traversals)" << endl;
+        cout << "11. View all tickets sorted by fare" << endl;
         cout << "0. Logout" << endl;
         cout << "Enter your choice: ";
         cin >> choice;
@@ -1379,6 +1664,22 @@ void adminMenu(Train trains[], int count, TicketList &tickets, WaitingQueue wait
             tickets.displayHash();
         } else if (choice == 8) {
             railMap.display();
+        } else if (choice == 9) {
+            string username;
+            cout << "Enter the username: ";
+            cin >> username;
+            int steps;
+            PassengerNode* p = users.tree.search(username, steps);
+            if (p == NULL) {
+                cout << "Passenger not found (checked " << steps << " nodes)" << endl;
+            } else {
+                cout << "Found: " << p->name << " | username: " << p->username
+                     << " (checked " << steps << " nodes)" << endl;
+            }
+        } else if (choice == 10) {
+            users.tree.showTraversals();
+        } else if (choice == 11) {
+            showAllTicketsMergeSorted(tickets);
         } else if (choice == 0) {
             cout << "Logged out" << endl;
         } else {
