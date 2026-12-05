@@ -1,0 +1,8 @@
+Karachi|Hyderabad|165
+Hyderabad|Sukkur|300
+Sukkur|Multan|390
+Multan|Faisalabad|240
+Multan|Lahore|400
+Faisalabad|Lahore|150
+Lahore|Rawalpindi|290
+Rawalpindi|Peshawar|170
