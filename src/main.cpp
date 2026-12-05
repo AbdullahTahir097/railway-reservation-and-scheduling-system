@@ -111,6 +111,8 @@ public:
     int fare;
     string status;      // CONFIRMED or WAITING
     string owner;       // username of the passenger who booked it
+    int seat;           // seat number, -1 while the ticket is on the waiting list
+    string travelClass; // ECONOMY or BUSINESS
     Ticket* next;
 };
 
@@ -119,6 +121,18 @@ const int HASH_SIZE = 101;
 
 // most tickets the sorted views can hold
 const int MAX_TICKETS = 500;
+
+// seat map: seats are in rows of 4 (A to D), a train can have up to 100 seats
+const int SEAT_ROWS = 25;
+const int SEAT_COLS = 4;
+
+// seat number 0, 1, 2, ... becomes a label like 1A, 1B, 1C, 1D, 2A ... (-1 means no seat)
+string seatText(int seat) {
+    if (seat < 0) {
+        return "-";
+    }
+    return to_string(seat / SEAT_COLS + 1) + (char)('A' + seat % SEAT_COLS);
+}
 
 // one node inside a hash bucket: a PNR and a pointer to that ticket
 class HashNode {
@@ -206,7 +220,7 @@ public:
     }
 
     // add a new ticket at the end of the list
-    void addTicket(int pnr, string name, int trainId, string source, string destination, int fare, string status, string owner) {
+    void addTicket(int pnr, string name, int trainId, string source, string destination, int fare, string status, string owner, int seat, string travelClass) {
         Ticket* newTicket = new Ticket;
         newTicket->pnr = pnr;
         newTicket->passengerName = name;
@@ -216,6 +230,8 @@ public:
         newTicket->fare = fare;
         newTicket->status = status;
         newTicket->owner = owner;
+        newTicket->seat = seat;
+        newTicket->travelClass = travelClass;
         newTicket->next = NULL;
 
         if (head == NULL) {
@@ -243,7 +259,7 @@ public:
             cout << "PNR " << temp->pnr << " | " << temp->passengerName
                  << " | Train " << temp->trainId << " | " << temp->source
                  << " to " << temp->destination << " | Rs " << temp->fare
-                 << " | " << temp->status << endl;
+                 << " | " << temp->travelClass << " | Seat " << seatText(temp->seat) << " | " << temp->status << endl;
             temp = temp->next;
         }
     }
@@ -272,7 +288,7 @@ public:
                 cout << "PNR " << temp->pnr << " | " << temp->passengerName
                      << " | Train " << temp->trainId << " | " << temp->source
                      << " to " << temp->destination << " | Rs " << temp->fare
-                     << " | " << temp->status << endl;
+                     << " | " << temp->travelClass << " | Seat " << seatText(temp->seat) << " | " << temp->status << endl;
                 found = true;
             }
             temp = temp->next;
@@ -301,6 +317,19 @@ public:
         Ticket* temp = head;
         while (temp != NULL) {
             if (temp->trainId == trainId) {
+                total++;
+            }
+            temp = temp->next;
+        }
+        return total;
+    }
+
+    // count the confirmed tickets of a train (each one holds a seat)
+    int countConfirmedByTrain(int trainId) {
+        int total = 0;
+        Ticket* temp = head;
+        while (temp != NULL) {
+            if (temp->trainId == trainId && temp->status == "CONFIRMED") {
                 total++;
             }
             temp = temp->next;
@@ -1301,6 +1330,118 @@ void showWaitingLists(Train trains[], int trainCount, WaitingQueue waitQueues[])
     }
 }
 
+// mark the seats that are taken on a train (2D array): true = booked
+void buildSeatGrid(TicketList &list, int trainId, bool taken[SEAT_ROWS][SEAT_COLS]) {
+    for (int r = 0; r < SEAT_ROWS; r++) {
+        for (int c = 0; c < SEAT_COLS; c++) {
+            taken[r][c] = false;
+        }
+    }
+    Ticket* temp = list.head;
+    while (temp != NULL) {
+        if (temp->trainId == trainId && temp->status == "CONFIRMED" && temp->seat >= 0) {
+            taken[temp->seat / SEAT_COLS][temp->seat % SEAT_COLS] = true;
+        }
+        temp = temp->next;
+    }
+}
+
+// print the seat map of a train
+void showSeatMap(string trainName, int capacity, bool taken[SEAT_ROWS][SEAT_COLS]) {
+    cout << "Seat map for " << trainName << " ([X] = booked, [ ] = free)" << endl;
+    cout << "      A    B    C    D" << endl;
+    int rows = (capacity + SEAT_COLS - 1) / SEAT_COLS;
+    for (int r = 0; r < rows; r++) {
+        cout << "  " << r + 1;
+        if (r + 1 < 10) cout << " ";
+        cout << " ";
+        for (int c = 0; c < SEAT_COLS; c++) {
+            int seat = r * SEAT_COLS + c;
+            if (seat >= capacity) {
+                cout << "     ";
+            } else if (taken[r][c]) {
+                cout << "[X]  ";
+            } else {
+                cout << "[ ]  ";
+            }
+        }
+        cout << endl;
+    }
+}
+
+// turn text like 2B into a seat number, returns -1 if it is not a valid seat
+int seatFromText(string text, int capacity) {
+    if (text.size() < 2) {
+        return -1;
+    }
+    char letter = text[text.size() - 1];
+    if (letter >= 'a' && letter <= 'z') {
+        letter = letter - 'a' + 'A';
+    }
+    int row = 0;
+    for (int i = 0; i < (int)text.size() - 1; i++) {
+        if (text[i] < '0' || text[i] > '9') {
+            return -1;
+        }
+        row = row * 10 + (text[i] - '0');
+    }
+    if (row < 1 || letter < 'A' || letter >= 'A' + SEAT_COLS) {
+        return -1;
+    }
+    int seat = (row - 1) * SEAT_COLS + (letter - 'A');
+    if (seat >= capacity) {
+        return -1;
+    }
+    return seat;
+}
+
+// show the seat map and let the passenger pick a free seat, returns -1 if the passenger cancels
+int chooseSeat(TicketList &list, int trainId, string trainName, int capacity) {
+    bool taken[SEAT_ROWS][SEAT_COLS];
+    string text;
+    while (true) {
+        buildSeatGrid(list, trainId, taken);
+        showSeatMap(trainName, capacity, taken);
+        cout << "Choose a seat (for example 2B), 0 for the first free seat, q to cancel: ";
+        cin >> text;
+
+        if (text == "q" || text == "Q") {
+            return -1;
+        }
+        if (text == "0") {
+            for (int s = 0; s < capacity; s++) {
+                if (taken[s / SEAT_COLS][s % SEAT_COLS] == false) {
+                    return s;
+                }
+            }
+        }
+        int seat = seatFromText(text, capacity);
+        if (seat == -1) {
+            cout << "Invalid seat, try again" << endl;
+        } else if (taken[seat / SEAT_COLS][seat % SEAT_COLS]) {
+            cout << "That seat is already booked, choose another" << endl;
+        } else {
+            return seat;
+        }
+    }
+}
+
+// show the seat map of any train
+void viewSeatMap(Train trains[], int trainCount, TicketList &list) {
+    int id;
+    cout << "Enter train id: ";
+    cin >> id;
+    int pos = linearSearch(trains, trainCount, id);
+    if (pos == -1) {
+        cout << "Train not found" << endl;
+        return;
+    }
+    bool taken[SEAT_ROWS][SEAT_COLS];
+    buildSeatGrid(list, id, taken);
+    int capacity = trains[pos].seats + list.countConfirmedByTrain(id);
+    showSeatMap(trains[pos].name, capacity, taken);
+}
+
 // book a ticket for the logged in passenger
 // the & means the original list and counter are changed, not copies
 void bookTicket(Train trains[], int trainCount, TicketList &list, int &nextPnr, WaitingQueue waitQueues[], UndoStack &undoStack, User* me) {
@@ -1314,15 +1455,40 @@ void bookTicket(Train trains[], int trainCount, TicketList &list, int &nextPnr, 
         return;
     }
 
+    // choose the class, business costs 50% more
+    int baseFare = trains[pos].fare;
+    int classChoice;
+    cout << "1. Economy (Rs " << baseFare << ")" << endl;
+    cout << "2. Business (Rs " << baseFare * 3 / 2 << ")" << endl;
+    cout << "Choose class: ";
+    cin >> classChoice;
+    string travelClass = "ECONOMY";
+    int fare = baseFare;
+    if (classChoice == 2) {
+        travelClass = "BUSINESS";
+        fare = baseFare * 3 / 2;
+    } else if (classChoice != 1) {
+        cout << "Invalid choice" << endl;
+        return;
+    }
+
     string status;
+    int seat = -1;
     if (trains[pos].seats > 0) {
+        // seats left + confirmed tickets = total seats of the train
+        int capacity = trains[pos].seats + list.countConfirmedByTrain(id);
+        seat = chooseSeat(list, id, trains[pos].name, capacity);
+        if (seat == -1) {
+            cout << "Booking cancelled" << endl;
+            return;
+        }
         trains[pos].seats--;
         status = "CONFIRMED";
     } else {
         status = "WAITING";
     }
 
-    list.addTicket(nextPnr, me->name, id, trains[pos].source, trains[pos].destination, trains[pos].fare, status, me->username);
+    list.addTicket(nextPnr, me->name, id, trains[pos].source, trains[pos].destination, fare, status, me->username, seat, travelClass);
 
     if (status == "WAITING") {
         waitQueues[id].enqueue(nextPnr);
@@ -1332,6 +1498,9 @@ void bookTicket(Train trains[], int trainCount, TicketList &list, int &nextPnr, 
 
     undoStack.push(nextPnr);
     cout << "Ticket booked. Your PNR is " << nextPnr << " (" << status << ")" << endl;
+    if (seat != -1) {
+        cout << "Your seat: " << seatText(seat) << " (" << travelClass << ", Rs " << fare << ")" << endl;
+    }
     nextPnr++;
 }
 
@@ -1364,8 +1533,9 @@ void cancelTicket(Train trains[], int trainCount, TicketList &list, WaitingQueue
             Ticket* promoted = list.findByPnr(promotedPnr);
             if (promoted != NULL) {
                 promoted->status = "CONFIRMED";
+                promoted->seat = t->seat;      // the promoted passenger gets the seat that was freed
                 cout << "PNR " << promotedPnr << " has been promoted from waiting list to CONFIRMED" << endl;
-                notifications.enqueue(promoted->owner, "Your ticket PNR " + to_string(promotedPnr) + " moved from the waiting list to CONFIRMED");
+                notifications.enqueue(promoted->owner, "Your ticket PNR " + to_string(promotedPnr) + " moved from the waiting list to CONFIRMED, seat " + seatText(promoted->seat));
             }
         } else {
             // no one waiting, seat goes back to the train
@@ -1405,8 +1575,9 @@ void undoLastBooking(Train trains[], int trainCount, TicketList &list, WaitingQu
             Ticket* promoted = list.findByPnr(promotedPnr);
             if (promoted != NULL) {
                 promoted->status = "CONFIRMED";
+                promoted->seat = t->seat;      // the promoted passenger gets the seat that was freed
                 cout << "PNR " << promotedPnr << " has been promoted from waiting list to CONFIRMED" << endl;
-                notifications.enqueue(promoted->owner, "Your ticket PNR " + to_string(promotedPnr) + " moved from the waiting list to CONFIRMED");
+                notifications.enqueue(promoted->owner, "Your ticket PNR " + to_string(promotedPnr) + " moved from the waiting list to CONFIRMED, seat " + seatText(promoted->seat));
             }
         } else {
             trains[pos].seats++;
@@ -1477,7 +1648,7 @@ void saveTickets(TicketList &list) {
     while (temp != NULL) {
         out << temp->pnr << "|" << temp->passengerName << "|" << temp->trainId << "|"
             << temp->source << "|" << temp->destination << "|" << temp->fare << "|"
-            << temp->status << "|" << temp->owner << endl;
+            << temp->status << "|" << temp->owner << "|" << temp->seat << "|" << temp->travelClass << endl;
         temp = temp->next;
     }
     out.close();
@@ -1490,7 +1661,7 @@ void loadTickets(TicketList &list, WaitingQueue waitQueues[], int &nextPnr) {
     if (!in) {
         return;
     }
-    string pnrText, name, trainIdText, source, destination, fareText, status, owner;
+    string pnrText, name, trainIdText, source, destination, fareText, status, owner, seatField, classField;
     while (getline(in, pnrText, '|')) {
         getline(in, name, '|');
         getline(in, trainIdText, '|');
@@ -1498,13 +1669,23 @@ void loadTickets(TicketList &list, WaitingQueue waitQueues[], int &nextPnr) {
         getline(in, destination, '|');
         getline(in, fareText, '|');
         getline(in, status, '|');
-        getline(in, owner);
+        getline(in, owner, '|');
+        getline(in, seatField, '|');
+        getline(in, classField);
 
         int pnr = stoi(pnrText);
         int trainId = stoi(trainIdText);
         int fare = stoi(fareText);
 
-        list.addTicket(pnr, name, trainId, source, destination, fare, status, owner);
+        // old files without a seat or class get the default values
+        int seat = -1;
+        if (seatField != "") {
+            seat = stoi(seatField);
+        }
+        if (classField == "") {
+            classField = "ECONOMY";
+        }
+        list.addTicket(pnr, name, trainId, source, destination, fare, status, owner, seat, classField);
 
         if (status == "WAITING") {
             waitQueues[trainId].enqueue(pnr);
@@ -1709,7 +1890,7 @@ void printTicket(Ticket* t) {
     cout << "PNR " << t->pnr << " | " << t->passengerName
          << " | Train " << t->trainId << " | " << t->source
          << " to " << t->destination << " | Rs " << t->fare
-         << " | " << t->status << endl;
+         << " | " << t->travelClass << " | Seat " << seatText(t->seat) << " | " << t->status << endl;
 }
 
 // merge two sorted parts of arr: left..mid and mid+1..right (sorted by fare)
@@ -1998,6 +2179,7 @@ void passengerMenu(User* me, Train trains[], int count, TicketList &tickets, Wai
         cout << "15. Find the next departing trains after a time" << endl;
         cout << "16. View my recent route searches" << endl;
         cout << "17. Remove my last route search" << endl;
+        cout << "18. View a train's seat map" << endl;
         cout << "0. Logout" << endl;
         cout << "Enter your choice: ";
         cin >> choice;
@@ -2033,7 +2215,7 @@ void passengerMenu(User* me, Train trains[], int count, TicketList &tickets, Wai
                 cout << "PNR " << t->pnr << " | " << t->passengerName
                      << " | Train " << t->trainId << " | " << t->source
                      << " to " << t->destination << " | Rs " << t->fare
-                     << " | " << t->status << endl;
+                     << " | " << t->travelClass << " | Seat " << seatText(t->seat) << " | " << t->status << endl;
             }
         } else if (choice == 8) {
             cancelTicket(trains, count, tickets, waitQueues, undoStack, me->username);
@@ -2063,6 +2245,8 @@ void passengerMenu(User* me, Train trains[], int count, TicketList &tickets, Wai
             } else {
                 cout << "Removed: " << history.pop() << endl;
             }
+        } else if (choice == 18) {
+            viewSeatMap(trains, count, tickets);
         } else if (choice == 0) {
             cout << "Logged out" << endl;
         } else {
@@ -2116,8 +2300,8 @@ void addTrain(Train trains[], int &count, int maxTrains, StationGraph &railMap) 
         cout << "Invalid time" << endl;
         return;
     }
-    if (seats < 1) {
-        cout << "A train needs at least 1 seat" << endl;
+    if (seats < 1 || seats > SEAT_ROWS * SEAT_COLS) {
+        cout << "A train needs between 1 and " << SEAT_ROWS * SEAT_COLS << " seats" << endl;
         return;
     }
 
@@ -2270,6 +2454,49 @@ void removeStationByAdmin(StationGraph &railMap, Train trains[], int trainCount)
     cout << "Station " << name << " removed" << endl;
 }
 
+// admin: trains sorted by number of bookings, most booked first (insertion sort)
+void showMostBookedTrains(Train trains[], int trainCount, TicketList &tickets) {
+    if (trainCount == 0) {
+        cout << "No trains" << endl;
+        return;
+    }
+    const int MAX_REPORT = 50;
+    int index[MAX_REPORT];       // position of the train in the trains array
+    int bookings[MAX_REPORT];    // how many tickets it has (confirmed + waiting)
+
+    int n = trainCount;
+    if (n > MAX_REPORT) {
+        n = MAX_REPORT;
+    }
+    for (int i = 0; i < n; i++) {
+        index[i] = i;
+        bookings[i] = tickets.countByTrain(trains[i].id);
+    }
+
+    // insertion sort, biggest number of bookings first
+    for (int i = 1; i < n; i++) {
+        int keyBookings = bookings[i];
+        int keyIndex = index[i];
+        int j = i - 1;
+        while (j >= 0 && bookings[j] < keyBookings) {
+            bookings[j + 1] = bookings[j];
+            index[j + 1] = index[j];
+            j--;
+        }
+        bookings[j + 1] = keyBookings;
+        index[j + 1] = keyIndex;
+    }
+
+    cout << "Most booked trains:" << endl;
+    for (int i = 0; i < n; i++) {
+        int t = index[i];
+        int confirmed = tickets.countConfirmedByTrain(trains[t].id);
+        cout << i + 1 << ". " << trains[t].name << " (train " << trains[t].id << "): "
+             << bookings[i] << " bookings (" << confirmed << " confirmed, "
+             << bookings[i] - confirmed << " waiting)" << endl;
+    }
+}
+
 // menu for the admin
 void adminMenu(Train trains[], int &count, int maxTrains, TicketList &tickets, WaitingQueue waitQueues[], UndoStack &undoStack, UserMap &users, StationGraph &railMap) {
     int choice = -1;
@@ -2292,6 +2519,7 @@ void adminMenu(Train trains[], int &count, int maxTrains, TicketList &tickets, W
         cout << "14. Add a station" << endl;
         cout << "15. Add or change a track" << endl;
         cout << "16. Remove a station" << endl;
+        cout << "17. Most booked trains report" << endl;
         cout << "0. Logout" << endl;
         cout << "Enter your choice: ";
         cin >> choice;
@@ -2351,6 +2579,8 @@ void adminMenu(Train trains[], int &count, int maxTrains, TicketList &tickets, W
             addTrackByAdmin(railMap, trains, count);
         } else if (choice == 16) {
             removeStationByAdmin(railMap, trains, count);
+        } else if (choice == 17) {
+            showMostBookedTrains(trains, count, tickets);
         } else if (choice == 0) {
             cout << "Logged out" << endl;
         } else {
