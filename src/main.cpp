@@ -295,6 +295,19 @@ public:
         return total;
     }
 
+    // count how many tickets a train has
+    int countByTrain(int trainId) {
+        int total = 0;
+        Ticket* temp = head;
+        while (temp != NULL) {
+            if (temp->trainId == trainId) {
+                total++;
+            }
+            temp = temp->next;
+        }
+        return total;
+    }
+
     // find a ticket by PNR, returns NULL if not found
     // uses the hash map, so no need to walk through the whole list
     Ticket* findByPnr(int pnr) {
@@ -868,6 +881,31 @@ public:
     void addTrack(int a, int b, int km) {
         graph[a][b] = km;
         graph[b][a] = km;
+    }
+
+    // remove a station by its number, the stations and the matrix after it move up one place
+    void removeStation(int index) {
+        for (int i = index; i < count - 1; i++) {
+            names[i] = names[i + 1];
+        }
+        // move the rows up
+        for (int i = index; i < count - 1; i++) {
+            for (int j = 0; j < count; j++) {
+                graph[i][j] = graph[i + 1][j];
+            }
+        }
+        // move the columns left
+        for (int j = index; j < count - 1; j++) {
+            for (int i = 0; i < count; i++) {
+                graph[i][j] = graph[i][j + 1];
+            }
+        }
+        // clear the last row and column, they are not used anymore
+        count--;
+        for (int i = 0; i <= count; i++) {
+            graph[count][i] = 0;
+            graph[i][count] = 0;
+        }
     }
 
     // print every station with the stations it is directly connected to
@@ -2033,8 +2071,207 @@ void passengerMenu(User* me, Train trains[], int count, TicketList &tickets, Wai
     }
 }
 
+// admin: add a new train
+void addTrain(Train trains[], int &count, int maxTrains, StationGraph &railMap) {
+    if (count == maxTrains) {
+        cout << "No more trains can be added" << endl;
+        return;
+    }
+
+    // the new train gets the smallest id that is not used yet (the waiting queues use the id)
+    int newId = 1;
+    while (linearSearch(trains, count, newId) != -1) {
+        newId++;
+    }
+
+    string name, source, destination;
+    int departure, seats;
+    cout << "Enter the train name: ";
+    cin.ignore();
+    getline(cin, name);
+    cout << "Source station: ";
+    cin >> source;
+    cout << "Destination station: ";
+    cin >> destination;
+    cout << "Departure time (HHMM, for example 1430): ";
+    cin >> departure;
+    cout << "Number of seats: ";
+    cin >> seats;
+
+    if (name == "" || hasBar(name)) {
+        cout << "Invalid name. It cannot be empty or contain the | character." << endl;
+        return;
+    }
+    int a = railMap.findStation(source);
+    int b = railMap.findStation(destination);
+    if (a == -1 || b == -1) {
+        cout << "Station not found. Add the station first." << endl;
+        return;
+    }
+    if (a == b) {
+        cout << "Source and destination must be different" << endl;
+        return;
+    }
+    if (departure < 0 || departure > 2359 || departure % 100 > 59) {
+        cout << "Invalid time" << endl;
+        return;
+    }
+    if (seats < 1) {
+        cout << "A train needs at least 1 seat" << endl;
+        return;
+    }
+
+    // the fare comes from the shortest route, so the stations must be connected
+    int previous[MAX_STATIONS];
+    int km = railMap.dijkstra(a, b, previous);
+    if (km == -1) {
+        cout << "There is no route between these stations. Add a track first." << endl;
+        return;
+    }
+
+    trains[count].id = newId;
+    trains[count].name = name;
+    trains[count].source = source;
+    trains[count].destination = destination;
+    trains[count].departure = departure;
+    trains[count].fare = km * RATE_PER_KM;
+    trains[count].seats = seats;
+    count++;
+
+    saveTrains(trains, count);
+    cout << "Train added with id " << newId << " (" << km << " km, fare Rs " << km * RATE_PER_KM << ")" << endl;
+}
+
+// admin: remove a train that has no tickets
+void removeTrain(Train trains[], int &count, TicketList &tickets) {
+    int id;
+    cout << "Enter the train id to remove: ";
+    cin >> id;
+
+    int pos = linearSearch(trains, count, id);
+    if (pos == -1) {
+        cout << "Train not found" << endl;
+        return;
+    }
+    if (tickets.countByTrain(id) > 0) {
+        cout << "This train still has tickets. Cancel them first." << endl;
+        return;
+    }
+
+    // move the trains after it one place back
+    for (int i = pos; i < count - 1; i++) {
+        trains[i] = trains[i + 1];
+    }
+    count--;
+    saveTrains(trains, count);
+    cout << "Train removed" << endl;
+}
+
+// admin: add a new station (it has no tracks yet)
+void addStationByAdmin(StationGraph &railMap) {
+    string name;
+    cout << "Enter the new station name (one word): ";
+    cin >> name;
+
+    if (hasBar(name)) {
+        cout << "Invalid name" << endl;
+        return;
+    }
+    if (railMap.findStation(name) != -1) {
+        cout << "This station already exists" << endl;
+        return;
+    }
+    if (railMap.addStation(name) == -1) {
+        cout << "The map is full, no more stations can be added" << endl;
+        return;
+    }
+    saveStations(railMap);
+    cout << "Station added. Now add a track to connect it." << endl;
+}
+
+// admin: add a track between two stations, or change its distance
+void addTrackByAdmin(StationGraph &railMap, Train trains[], int trainCount) {
+    string from, to;
+    int km;
+    cout << "First station: ";
+    cin >> from;
+    cout << "Second station: ";
+    cin >> to;
+    cout << "Distance in km: ";
+    cin >> km;
+
+    int a = railMap.findStation(from);
+    int b = railMap.findStation(to);
+    if (a == -1 || b == -1) {
+        cout << "Station not found" << endl;
+        return;
+    }
+    if (a == b) {
+        cout << "Choose two different stations" << endl;
+        return;
+    }
+    if (km < 1 || km > 5000) {
+        cout << "Invalid distance" << endl;
+        return;
+    }
+
+    bool existed = (railMap.graph[a][b] != 0);
+    railMap.addTrack(a, b, km);
+
+    // distances changed, so the fares are calculated again
+    updateFares(trains, trainCount, railMap);
+    saveStations(railMap);
+    saveTrains(trains, trainCount);
+    if (existed) {
+        cout << "Track updated" << endl;
+    } else {
+        cout << "Track added" << endl;
+    }
+}
+
+// admin: remove a station if no train needs it
+void removeStationByAdmin(StationGraph &railMap, Train trains[], int trainCount) {
+    string name;
+    cout << "Enter the station to remove: ";
+    cin >> name;
+
+    int index = railMap.findStation(name);
+    if (index == -1) {
+        cout << "Station not found" << endl;
+        return;
+    }
+
+    // a train cannot lose its first or last station
+    for (int i = 0; i < trainCount; i++) {
+        if (trains[i].source == name || trains[i].destination == name) {
+            cout << "Train " << trains[i].name << " uses this station, remove the train first" << endl;
+            return;
+        }
+    }
+
+    // keep a copy, so we can go back if the removal breaks a train's route
+    StationGraph backup = railMap;
+    railMap.removeStation(index);
+
+    for (int i = 0; i < trainCount; i++) {
+        int a = railMap.findStation(trains[i].source);
+        int b = railMap.findStation(trains[i].destination);
+        int previous[MAX_STATIONS];
+        if (a == -1 || b == -1 || railMap.dijkstra(a, b, previous) == -1) {
+            railMap = backup;
+            cout << "Cannot remove: train " << trains[i].name << " would have no route" << endl;
+            return;
+        }
+    }
+
+    updateFares(trains, trainCount, railMap);
+    saveStations(railMap);
+    saveTrains(trains, trainCount);
+    cout << "Station " << name << " removed" << endl;
+}
+
 // menu for the admin
-void adminMenu(Train trains[], int count, TicketList &tickets, WaitingQueue waitQueues[], UndoStack &undoStack, UserMap &users, StationGraph &railMap) {
+void adminMenu(Train trains[], int &count, int maxTrains, TicketList &tickets, WaitingQueue waitQueues[], UndoStack &undoStack, UserMap &users, StationGraph &railMap) {
     int choice = -1;
     while (choice != 0) {
         cout << endl;
@@ -2050,6 +2287,11 @@ void adminMenu(Train trains[], int count, TicketList &tickets, WaitingQueue wait
         cout << "9. Search a passenger by username" << endl;
         cout << "10. View passenger tree (traversals)" << endl;
         cout << "11. View all tickets sorted by fare" << endl;
+        cout << "12. Add a train" << endl;
+        cout << "13. Remove a train" << endl;
+        cout << "14. Add a station" << endl;
+        cout << "15. Add or change a track" << endl;
+        cout << "16. Remove a station" << endl;
         cout << "0. Logout" << endl;
         cout << "Enter your choice: ";
         cin >> choice;
@@ -2099,6 +2341,16 @@ void adminMenu(Train trains[], int count, TicketList &tickets, WaitingQueue wait
             users.tree.showTraversals();
         } else if (choice == 11) {
             showAllTicketsMergeSorted(tickets);
+        } else if (choice == 12) {
+            addTrain(trains, count, maxTrains, railMap);
+        } else if (choice == 13) {
+            removeTrain(trains, count, tickets);
+        } else if (choice == 14) {
+            addStationByAdmin(railMap);
+        } else if (choice == 15) {
+            addTrackByAdmin(railMap, trains, count);
+        } else if (choice == 16) {
+            removeStationByAdmin(railMap, trains, count);
         } else if (choice == 0) {
             cout << "Logged out" << endl;
         } else {
@@ -2108,7 +2360,7 @@ void adminMenu(Train trains[], int count, TicketList &tickets, WaitingQueue wait
 }
 
 int main() {
-    const int MAX = 10;
+    const int MAX = 20;
     Train trains[MAX];
     int count = 0;
     TicketList tickets;
@@ -2166,7 +2418,7 @@ int main() {
                 }
                 // check the role and show the right menu
                 if (me->role == "ADMIN") {
-                    adminMenu(trains, count, tickets, waitQueues, undoStack, users, railMap);
+                    adminMenu(trains, count, MAX, tickets, waitQueues, undoStack, users, railMap);
                 } else {
                     passengerMenu(me, trains, count, tickets, waitQueues, undoStack, nextPnr, railMap);
                 }
