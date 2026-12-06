@@ -2,8 +2,6 @@
 
 A console application made in C++ for the **CS-222 Data Structures & Algorithms** semester project at Ghulam Ishaq Khan Institute (GIKI).
 
-- **Student:** Abdullah Tahir (Reg # 2025050), BS Software Engineering
-- **Instructor:** Said Nabi
 - **Language:** C++ (single file, `src/main.cpp`)
 
 The system lets passengers search trains, book tickets with seat selection, join waiting lists and find routes between stations. An admin manages trains, stations, tracks and passengers. Every part of the program is built on a data structure from the course.
