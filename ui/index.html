@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Railway Reservation and Scheduling System</title>
+<style>
+:root{
+  --ink:#0c1822;       /* page background, night platform */
+  --board:#122230;     /* departure board */
+  --rule:#243849;      /* thin lines */
+  --text:#e9eff4;
+  --mute:#8da1b3;
+  --signal:#ffb347;    /* departure board amber */
+  --ok:#62d6a4;
+  --bad:#ff7d72;
+  --font:Bahnschrift,"DIN Alternate","Segoe UI Variable","Segoe UI",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--ink);color:var(--text);font:16px/1.5 var(--font);min-height:100vh}
+a,button,input{font:inherit}
+header{display:flex;justify-content:space-between;align-items:baseline;gap:16px;flex-wrap:wrap;
+  padding:20px clamp(16px,4vw,48px);border-bottom:1px solid var(--rule)}
+header h1{margin:0;font-size:1.25rem;font-weight:600;letter-spacing:.01em}
+header p{margin:0;color:var(--mute);font-size:.9rem}
+main{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(280px,1fr);gap:clamp(24px,4vw,56px);
+  padding:clamp(20px,4vw,48px);max-width:1200px;margin:0 auto}
+
+/* departure board */
+.board h2{margin:0 0 4px;font-size:1.9rem;font-weight:600}
+.board .sub{margin:0 0 20px;color:var(--mute)}
+.rows{background:var(--board);border:1px solid var(--rule);border-radius:6px}
+.row{display:grid;grid-template-columns:5.2rem minmax(0,1fr) auto;gap:6px 18px;align-items:center;
+  padding:14px 18px;border-bottom:1px solid var(--rule)}
+.row:last-child{border-bottom:0}
+.time{font-size:2rem;line-height:1;font-weight:600;color:var(--signal);font-variant-numeric:tabular-nums}
+.route b{font-weight:600}
+.route span{display:block;color:var(--mute);font-size:.9rem}
+.right{text-align:right;font-variant-numeric:tabular-nums}
+.right .fare{display:block}
+.seats{font-size:.9rem}
+.seats.ok{color:var(--ok)} .seats.full{color:var(--bad)}
+.empty{padding:28px 18px;color:var(--mute)}
+
+/* account panel */
+.panel{align-self:start}
+.tabs{display:flex;gap:22px;border-bottom:1px solid var(--rule);margin-bottom:22px}
+.tabs button{background:none;border:0;color:var(--mute);padding:8px 0;cursor:pointer;
+  border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs button[aria-selected="true"]{color:var(--text);border-bottom-color:var(--signal)}
+label{display:block;margin:0 0 14px;color:var(--mute);font-size:.9rem}
+input{display:block;width:100%;margin-top:6px;padding:11px 12px;color:var(--text);
+  background:var(--board);border:1px solid var(--rule);border-radius:4px}
+input:focus-visible,button:focus-visible{outline:2px solid var(--signal);outline-offset:2px}
+.go{width:100%;margin-top:6px;padding:12px;background:var(--signal);color:#1b1200;border:0;
+  border-radius:4px;font-weight:600;cursor:pointer}
+.go:hover{filter:brightness(1.08)}
+.quiet{background:none;border:1px solid var(--rule);color:var(--text);padding:9px 16px;border-radius:4px;cursor:pointer}
+#message{min-height:1.5em;margin:14px 0 0;font-size:.95rem}
+#message.error{color:var(--bad)} #message.good{color:var(--ok)}
+.who h2{margin:0 0 2px;font-size:1.4rem}
+.who p{margin:0 0 18px;color:var(--mute)}
+[hidden]{display:none !important}
+
+@media (max-width:820px){
+  main{grid-template-columns:1fr}
+  .panel{order:-1}
+}
+@media (max-width:480px){
+  .row{grid-template-columns:4.2rem minmax(0,1fr)}
+  .row .right{grid-column:2;text-align:left}
+  .time{font-size:1.6rem}
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Railway Reservation and Scheduling System</h1>
+  <p>CS-222 Data Structures and Algorithms, GIKI</p>
+</header>
+
+<main>
+  <section class="board" aria-labelledby="boardTitle">
+    <h2 id="boardTitle">Departures</h2>
+    <p class="sub">Every train in the system, straight from the C++ program.</p>
+    <div class="rows" id="rows"><p class="empty">Loading trains...</p></div>
+  </section>
+
+  <section class="panel" aria-label="Account">
+    <div id="guest">
+      <div class="tabs" role="tablist">
+        <button role="tab" id="tabLogin" aria-selected="true">Sign in</button>
+        <button role="tab" id="tabRegister" aria-selected="false">Create account</button>
+      </div>
+
+      <form id="loginForm">
+        <label>Username<input name="username" autocomplete="username" required></label>
+        <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+        <button class="go" type="submit">Sign in</button>
+      </form>
+
+      <form id="registerForm" hidden>
+        <label>Full name<input name="name" autocomplete="name" required></label>
+        <label>Username<input name="username" autocomplete="username" required></label>
+        <label>Password<input name="password" type="password" autocomplete="new-password" required></label>
+        <button class="go" type="submit">Create account</button>
+      </form>
+    </div>
+
+    <div id="member" class="who" hidden>
+      <h2 id="whoName"></h2>
+      <p id="whoRole"></p>
+      <button class="quiet" id="logout">Sign out</button>
+    </div>
+
+    <p id="message" role="status" aria-live="polite"></p>
+  </section>
+</main>
+
+<script>
+// The page only asks questions and shows answers. All the real work is done by the C++ program.
+var token = sessionStorage.getItem('railToken') || '';
+
+function $(id) { return document.getElementById(id); }
+
+// send a request to the C++ server and return its answer
+async function api(path, data) {
+  var options = { headers: { 'X-Token': token } };
+  if (data) {
+    options.method = 'POST';
+    options.body = new URLSearchParams(data);
+  }
+  var response = await fetch(path, options);
+  return response.json();
+}
+
+function say(text, kind) {
+  var box = $('message');
+  box.textContent = text;
+  box.className = kind || '';
+}
+
+// ----- departures board -----
+function addText(parent, tag, className, text) {
+  var el = document.createElement(tag);
+  if (className) el.className = className;
+  el.textContent = text;
+  parent.appendChild(el);
+  return el;
+}
+
+async function loadTrains() {
+  var rows = $('rows');
+  try {
+    var data = await api('/api/trains');
+    rows.textContent = '';
+    if (!data.trains || data.trains.length === 0) {
+      addText(rows, 'p', 'empty', 'No trains yet. An admin can add the first one.');
+      return;
+    }
+    data.trains.forEach(function (t) {
+      var row = document.createElement('div');
+      row.className = 'row';
+      addText(row, 'div', 'time', t.departure);
+
+      var route = document.createElement('div');
+      route.className = 'route';
+      var title = addText(route, 'b', '', t.name);
+      addText(route, 'span', '', 'Train ' + t.id + ': ' + t.source + ' to ' + t.destination);
+      row.appendChild(route);
+
+      var right = document.createElement('div');
+      right.className = 'right';
+      addText(right, 'span', 'fare', 'Rs ' + t.fare);
+      if (t.seats > 0) {
+        addText(right, 'span', 'seats ok', t.seats + (t.seats === 1 ? ' seat left' : ' seats left'));
+      } else {
+        addText(right, 'span', 'seats full', 'Full, waiting list open');
+      }
+      row.appendChild(right);
+      rows.appendChild(row);
+    });
+  } catch (e) {
+    rows.textContent = '';
+    addText(rows, 'p', 'empty', 'Cannot reach the C++ server. Is it still running?');
+  }
+}
+
+// ----- sign in / register -----
+function showTab(which) {
+  var login = (which === 'login');
+  $('loginForm').hidden = !login;
+  $('registerForm').hidden = login;
+  $('tabLogin').setAttribute('aria-selected', login);
+  $('tabRegister').setAttribute('aria-selected', !login);
+  say('');
+}
+$('tabLogin').onclick = function () { showTab('login'); };
+$('tabRegister').onclick = function () { showTab('register'); };
+
+function showAccount(user) {
+  $('guest').hidden = !!user;
+  $('member').hidden = !user;
+  if (user) {
+    $('whoName').textContent = user.name;
+    $('whoRole').textContent = (user.role === 'ADMIN' ? 'Admin' : 'Passenger') + ', signed in as ' + user.username;
+  }
+}
+
+$('loginForm').onsubmit = async function (event) {
+  event.preventDefault();
+  var form = new FormData(event.target);
+  var answer = await api('/api/login', { username: form.get('username'), password: form.get('password') });
+  if (!answer.ok) { say(answer.message, 'error'); return; }
+  token = answer.token;
+  sessionStorage.setItem('railToken', token);
+  event.target.reset();
+  say('');
+  showAccount(answer);
+};
+
+$('registerForm').onsubmit = async function (event) {
+  event.preventDefault();
+  var form = new FormData(event.target);
+  var answer = await api('/api/register', {
+    name: form.get('name'), username: form.get('username'), password: form.get('password')
+  });
+  if (!answer.ok) { say(answer.message, 'error'); return; }
+  event.target.reset();
+  showTab('login');
+  say(answer.message, 'good');
+};
+
+$('logout').onclick = async function () {
+  await api('/api/logout', {});
+  token = '';
+  sessionStorage.removeItem('railToken');
+  showAccount(null);
+  say('You are signed out.', 'good');
+};
+
+// when the page opens: show the trains, and check if the saved token is still valid
+(async function start() {
+  loadTrains();
+  if (token) {
+    try {
+      var me = await api('/api/me');
+      showAccount(me.ok ? me : null);
+      if (!me.ok) { token = ''; sessionStorage.removeItem('railToken'); }
+    } catch (e) { showAccount(null); }
+  }
+})();
+</script>
+</body>
+</html>
