@@ -1,6 +1,20 @@
 #include <iostream>
 #include <string>
 #include <fstream>
+
+// the web server is only included when the program is built with -DWEB_SERVER
+// the normal console build does not need it
+#ifdef WEB_SERVER
+#ifdef _WIN32
+#define _WIN32_WINNT 0x0A00
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#endif
+#include "httplib.h"
+#include <mutex>
+#include <ctime>
+#endif
+
 using namespace std;
 
 // read a whole number from the user
@@ -773,38 +787,45 @@ public:
     }
 };
 
-// number of buckets in the users hash map
-const int USER_TABLE_SIZE = 13;
+// ---------- users: closed hashing with double hashing ----------
+// every user has its own slot in one array. If the slot is taken, the second hash function
+// gives the step size, so the next slots to try are: h1, h1 + h2, h1 + 2*h2, ...
+const int USER_TABLE_SIZE = 211;    // a prime number, so the steps visit every slot
+const int MAX_USERS = 150;          // the table is never filled more than about 70%
+
+const int SLOT_EMPTY = 0;
+const int SLOT_USED = 1;
+const int SLOT_DELETED = 2;         // a removed user leaves a "deleted" mark, so searches keep going past it
 
 class User {
 public:
     string name;
     string username;
-    string password;
-    string role;      // PASSENGER or ADMIN
+    string password;      // saved as a hash number, never as the real password
+    string role;          // PASSENGER or ADMIN
 };
 
-// one node inside a bucket of the users hash map
-class UserNode {
+class UserSlot {
 public:
     User user;
-    UserNode* next;
+    int state;
 };
 
-// hash map of users, the key is the username
 class UserMap {
 public:
-    UserNode* table[USER_TABLE_SIZE];
-    PassengerTree tree;   // passengers sorted by username (BST), kept in sync with the hash map
+    UserSlot table[USER_TABLE_SIZE];
+    PassengerTree tree;   // passengers sorted by username (BST), kept in sync with the hash table
+    int used;             // how many slots are in use
 
     UserMap() {
+        used = 0;
         for (int i = 0; i < USER_TABLE_SIZE; i++) {
-            table[i] = NULL;
+            table[i].state = SLOT_EMPTY;
         }
     }
 
-    // hash function for text: add up the character codes, then take % size
-    int hashFunction(string username) {
+    // first hash function: add up the character codes
+    int hash1(string username) {
         int sum = 0;
         for (int i = 0; i < (int)username.size(); i++) {
             sum = sum + (unsigned char)username[i];
@@ -812,55 +833,77 @@ public:
         return sum % USER_TABLE_SIZE;
     }
 
-    // find a user by username, returns NULL if there is no such user
-    User* search(string username) {
-        int index = hashFunction(username);
-        UserNode* temp = table[index];
-        while (temp != NULL) {
-            if (temp->user.username == username) {
-                return &(temp->user);
-            }
-            temp = temp->next;
+    // second hash function: gives the step size (never 0)
+    int hash2(string username) {
+        int sum = 0;
+        for (int i = 0; i < (int)username.size(); i++) {
+            sum = sum + (unsigned char)username[i] * (i + 1);
         }
-        return NULL;
+        return 1 + sum % (USER_TABLE_SIZE - 2);
     }
 
-    // add a user, returns false if the username is already taken
+    bool isFull() {
+        return used >= MAX_USERS;
+    }
+
+    // find the slot number of a username, returns -1 if there is no such user
+    int findSlot(string username) {
+        int start = hash1(username);
+        int step = hash2(username);
+        for (int i = 0; i < USER_TABLE_SIZE; i++) {
+            int slot = (start + i * step) % USER_TABLE_SIZE;
+            if (table[slot].state == SLOT_EMPTY) {
+                return -1;
+            }
+            if (table[slot].state == SLOT_USED && table[slot].user.username == username) {
+                return slot;
+            }
+        }
+        return -1;
+    }
+
+    // find a user by username, returns NULL if there is no such user
+    User* search(string username) {
+        int slot = findSlot(username);
+        if (slot == -1) {
+            return NULL;
+        }
+        return &(table[slot].user);
+    }
+
+    // add a user, returns false if the username is taken or the table is full
     bool insert(User u) {
-        if (search(u.username) != NULL) {
+        if (findSlot(u.username) != -1 || isFull()) {
             return false;
         }
-        int index = hashFunction(u.username);
-        UserNode* newNode = new UserNode;
-        newNode->user = u;
-        newNode->next = table[index];
-        table[index] = newNode;
-        if (u.role == "PASSENGER") {
-            tree.insert(u.username, u.name);
+        int start = hash1(u.username);
+        int step = hash2(u.username);
+        for (int i = 0; i < USER_TABLE_SIZE; i++) {
+            int slot = (start + i * step) % USER_TABLE_SIZE;
+            // an empty slot or a deleted slot can be used
+            if (table[slot].state != SLOT_USED) {
+                table[slot].user = u;
+                table[slot].state = SLOT_USED;
+                used++;
+                if (u.role == "PASSENGER") {
+                    tree.insert(u.username, u.name);
+                }
+                return true;
+            }
         }
-        return true;
+        return false;
     }
 
     // remove a user by username, returns true if it was removed
     bool remove(string username) {
-        int index = hashFunction(username);
-        UserNode* prev = NULL;
-        UserNode* cur = table[index];
-        while (cur != NULL) {
-            if (cur->user.username == username) {
-                if (prev == NULL) {
-                    table[index] = cur->next;
-                } else {
-                    prev->next = cur->next;
-                }
-                delete cur;
-                tree.remove(username);
-                return true;
-            }
-            prev = cur;
-            cur = cur->next;
+        int slot = findSlot(username);
+        if (slot == -1) {
+            return false;
         }
-        return false;
+        table[slot].state = SLOT_DELETED;
+        used--;
+        tree.remove(username);
+        return true;
     }
 
     // print all passengers sorted by username (inorder traversal of the tree)
@@ -876,7 +919,8 @@ public:
 // ---------- stations graph ----------
 const int MAX_STATIONS = 20;
 const int RATE_PER_KM = 3;       // fare in Rs for every km
-const int BIG_DIST = 1000000;         // a very big distance, used by Dijkstra as "not reached yet"
+const int BIG_DIST = 1000000;         // a very big distance, "no route found yet"
+const int STATION_TABLE_SIZE = 41;    // prime number, more than twice the 20 stations (needed for quadratic probing)
 
 // the railway network: stations are nodes, tracks are edges with a distance in km
 // stored as an adjacency matrix (2D array)
@@ -885,9 +929,13 @@ public:
     string names[MAX_STATIONS];
     int graph[MAX_STATIONS][MAX_STATIONS];   // km between two stations, 0 means no direct track
     int count;                               // how many stations there are
+    int stationSlot[STATION_TABLE_SIZE];     // closed hashing (quadratic probing): station number in each slot, -1 = empty
 
     StationGraph() {
         count = 0;
+        for (int i = 0; i < STATION_TABLE_SIZE; i++) {
+            stationSlot[i] = -1;
+        }
         for (int i = 0; i < MAX_STATIONS; i++) {
             for (int j = 0; j < MAX_STATIONS; j++) {
                 graph[i][j] = 0;
@@ -895,11 +943,48 @@ public:
         }
     }
 
+    // hash function for a station name: add up the character codes
+    int stationHash(string name) {
+        int sum = 0;
+        for (int i = 0; i < (int)name.size(); i++) {
+            sum = sum + (unsigned char)name[i];
+        }
+        return sum % STATION_TABLE_SIZE;
+    }
+
+    // put a station number into the hash table, quadratic probing: h, h+1, h+4, h+9, ...
+    void insertSlot(int stationNumber) {
+        int start = stationHash(names[stationNumber]);
+        for (int i = 0; i < STATION_TABLE_SIZE; i++) {
+            int slot = (start + i * i) % STATION_TABLE_SIZE;
+            if (stationSlot[slot] == -1) {
+                stationSlot[slot] = stationNumber;
+                return;
+            }
+        }
+    }
+
+    // build the hash table again from the names (needed after a station is removed,
+    // because the stations after it get new numbers)
+    void rebuildIndex() {
+        for (int i = 0; i < STATION_TABLE_SIZE; i++) {
+            stationSlot[i] = -1;
+        }
+        for (int i = 0; i < count; i++) {
+            insertSlot(i);
+        }
+    }
+
     // find the number of a station from its name, returns -1 if not found
     int findStation(string name) {
-        for (int i = 0; i < count; i++) {
-            if (names[i] == name) {
-                return i;
+        int start = stationHash(name);
+        for (int i = 0; i < STATION_TABLE_SIZE; i++) {
+            int slot = (start + i * i) % STATION_TABLE_SIZE;
+            if (stationSlot[slot] == -1) {
+                return -1;
+            }
+            if (names[stationSlot[slot]] == name) {
+                return stationSlot[slot];
             }
         }
         return -1;
@@ -916,6 +1001,7 @@ public:
         }
         names[count] = name;
         count++;
+        insertSlot(count - 1);
         return count - 1;
     }
 
@@ -948,6 +1034,7 @@ public:
             graph[count][i] = 0;
             graph[i][count] = 0;
         }
+        rebuildIndex();
     }
 
     // print every station with the stations it is directly connected to
@@ -1028,45 +1115,62 @@ public:
         return pathDistance(previous, target);
     }
 
-    // Dijkstra: finds the route with the shortest distance in km
-    // returns the distance, or -1 if there is no route
-    int dijkstra(int start, int target, int previous[]) {
-        int dist[MAX_STATIONS];
-        bool done[MAX_STATIONS];
+    // DFS helper (recursion): goes along every possible route from "current" to the target
+    // without visiting a station twice. path[] is the route being tried right now,
+    // bestPath[] keeps the shortest complete route found so far.
+    void dfsVisit(int current, int target, bool visited[], int path[], int pathLength, int distance,
+                  int &bestDistance, int bestPath[], int &bestLength) {
+        visited[current] = true;
+        path[pathLength] = current;
+        pathLength++;
+
+        if (current == target) {
+            // reached the target: keep this route if it is shorter than the best one so far
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                bestLength = pathLength;
+                for (int i = 0; i < pathLength; i++) {
+                    bestPath[i] = path[i];
+                }
+            }
+        } else {
+            for (int next = 0; next < count; next++) {
+                // skip routes that are already longer than the best one (no need to continue them)
+                if (graph[current][next] != 0 && visited[next] == false
+                    && distance + graph[current][next] < bestDistance) {
+                    dfsVisit(next, target, visited, path, pathLength, distance + graph[current][next],
+                             bestDistance, bestPath, bestLength);
+                }
+            }
+        }
+
+        visited[current] = false;    // backtrack: this station can be used by other routes
+    }
+
+    // finds the route with the shortest distance in km using DFS
+    // returns the distance, or -1 if there is no route. previous[] is filled like in BFS.
+    int dfsShortest(int start, int target, int previous[]) {
+        bool visited[MAX_STATIONS];
+        int path[MAX_STATIONS];
+        int bestPath[MAX_STATIONS];
+        int bestDistance = BIG_DIST;
+        int bestLength = 0;
 
         for (int i = 0; i < count; i++) {
-            dist[i] = BIG_DIST;
-            done[i] = false;
+            visited[i] = false;
             previous[i] = -1;
         }
-        dist[start] = 0;
 
-        for (int round = 0; round < count; round++) {
-            // pick the station that is not finished and has the smallest distance so far
-            int u = -1;
-            for (int i = 0; i < count; i++) {
-                if (done[i] == false && (u == -1 || dist[i] < dist[u])) {
-                    u = i;
-                }
-            }
-            if (u == -1 || dist[u] == BIG_DIST) {
-                break;
-            }
-            done[u] = true;
+        dfsVisit(start, target, visited, path, 0, 0, bestDistance, bestPath, bestLength);
 
-            // check if going through u gives a shorter way to its neighbours
-            for (int v = 0; v < count; v++) {
-                if (graph[u][v] != 0 && done[v] == false && dist[u] + graph[u][v] < dist[v]) {
-                    dist[v] = dist[u] + graph[u][v];
-                    previous[v] = u;
-                }
-            }
-        }
-
-        if (dist[target] == BIG_DIST) {
+        if (bestLength == 0) {
             return -1;
         }
-        return dist[target];
+        // fill previous[] from the best route, so the same printing functions work
+        for (int i = 1; i < bestLength; i++) {
+            previous[bestPath[i]] = bestPath[i - 1];
+        }
+        return bestDistance;
     }
 };
 
@@ -1718,13 +1822,9 @@ void saveUsers(UserMap &users) {
         return;
     }
     for (int i = 0; i < USER_TABLE_SIZE; i++) {
-        UserNode* temp = users.table[i];
-        while (temp != NULL) {
-            if (temp->user.role == "PASSENGER") {
-                out << temp->user.name << "|" << temp->user.username << "|"
-                    << temp->user.password << "|" << temp->user.role << endl;
-            }
-            temp = temp->next;
+        if (users.table[i].state == SLOT_USED && users.table[i].user.role == "PASSENGER") {
+            out << users.table[i].user.name << "|" << users.table[i].user.username << "|"
+                << users.table[i].user.password << "|" << users.table[i].user.role << endl;
         }
     }
     out.close();
@@ -1827,7 +1927,7 @@ void updateFares(Train trains[], int trainCount, StationGraph &railMap) {
         int b = railMap.findStation(trains[i].destination);
         if (a != -1 && b != -1) {
             int previous[MAX_STATIONS];
-            int km = railMap.dijkstra(a, b, previous);
+            int km = railMap.dfsShortest(a, b, previous);
             if (km != -1) {
                 trains[i].fare = km * RATE_PER_KM;
             }
@@ -1839,6 +1939,16 @@ void updateFares(Train trains[], int trainCount, StationGraph &railMap) {
 void saveData(Train trains[], int count, TicketList &list) {
     saveTrains(trains, count);
     saveTickets(list);
+}
+
+// password hashing: the password is turned into a number, and only the number is saved
+// (hash function: multiply by 33 and add each character, then keep the remainder)
+string hashPassword(string password) {
+    unsigned long long h = 5381;
+    for (int i = 0; i < (int)password.size(); i++) {
+        h = (h * 33 + (unsigned char)password[i]) % 1000000007ULL;
+    }
+    return to_string(h);
 }
 
 // check that text does not contain the | character (it is used to separate fields in the files)
@@ -1867,10 +1977,15 @@ void registerUser(UserMap &users) {
         return;
     }
 
+    if (users.isFull()) {
+        cout << "The user limit has been reached, no more accounts can be created" << endl;
+        return;
+    }
+
     User u;
     u.name = name;
     u.username = username;
-    u.password = password;
+    u.password = hashPassword(password);
     u.role = "PASSENGER";
 
     if (users.insert(u) == false) {
@@ -1890,7 +2005,7 @@ User* loginUser(UserMap &users) {
     cin >> password;
 
     User* u = users.search(username);
-    if (u == NULL || u->password != password) {
+    if (u == NULL || u->password != hashPassword(password)) {
         cout << "Wrong username or password" << endl;
         return NULL;
     }
@@ -2014,7 +2129,7 @@ void findRoute(StationGraph &railMap, SearchStack &history) {
     if (type == 1) {
         km = railMap.bfs(a, b, previous);
     } else if (type == 2) {
-        km = railMap.dijkstra(a, b, previous);
+        km = railMap.dfsShortest(a, b, previous);
     } else {
         cout << "Invalid choice" << endl;
         return;
@@ -2074,7 +2189,7 @@ void viewTrainRoute(Train trains[], int trainCount, StationGraph &railMap) {
         return;
     }
     int previous[MAX_STATIONS];
-    if (railMap.dijkstra(a, b, previous) == -1) {
+    if (railMap.dfsShortest(a, b, previous) == -1) {
         cout << "No route found for this train" << endl;
         return;
     }
@@ -2358,7 +2473,7 @@ void addTrain(Train trains[], int &count, int maxTrains, StationGraph &railMap) 
 
     // the fare comes from the shortest route, so the stations must be connected
     int previous[MAX_STATIONS];
-    int km = railMap.dijkstra(a, b, previous);
+    int km = railMap.dfsShortest(a, b, previous);
     if (km == -1) {
         cout << "There is no route between these stations. Add a track first." << endl;
         return;
@@ -2492,7 +2607,7 @@ void removeStationByAdmin(StationGraph &railMap, Train trains[], int trainCount)
         int a = railMap.findStation(trains[i].source);
         int b = railMap.findStation(trains[i].destination);
         int previous[MAX_STATIONS];
-        if (a == -1 || b == -1 || railMap.dijkstra(a, b, previous) == -1) {
+        if (a == -1 || b == -1 || railMap.dfsShortest(a, b, previous) == -1) {
             railMap = backup;
             cout << "Cannot remove: train " << trains[i].name << " would have no route" << endl;
             return;
@@ -2640,7 +2755,257 @@ void adminMenu(Train trains[], int &count, int maxTrains, TicketList &tickets, W
     }
 }
 
-int main() {
+// ====================================================================
+// WEB SERVER (only built with -DWEB_SERVER)
+// The browser page asks, these functions answer with JSON text.
+// All the real work is done by the same classes as the console version.
+// ====================================================================
+#ifdef WEB_SERVER
+
+// turn text into a safe JSON string, with quotes
+string jsonText(string text) {
+    string result = "\"";
+    for (int i = 0; i < (int)text.size(); i++) {
+        char c = text[i];
+        if (c == '"') {
+            result += "\\\"";
+        } else if (c == '\\') {
+            result += "\\\\";
+        } else if (c == '\n') {
+            result += "\\n";
+        } else if ((unsigned char)c >= 32) {
+            result += c;
+        }
+    }
+    result += "\"";
+    return result;
+}
+
+// a time like 915 becomes "09:15"
+string timeString(int t) {
+    int h = t / 100;
+    int m = t % 100;
+    string result = "";
+    if (h < 10) result += "0";
+    result += to_string(h) + ":";
+    if (m < 10) result += "0";
+    result += to_string(m);
+    return result;
+}
+
+// ---------- sessions: closed hashing with linear probing ----------
+// the next slots to try are: h, h+1, h+2, ...
+const int SESSION_TABLE_SIZE = 101;
+const int MAX_SESSIONS = 80;
+
+class SessionSlot {
+public:
+    string token;
+    string username;
+    int state;        // SLOT_EMPTY, SLOT_USED or SLOT_DELETED
+};
+
+class SessionMap {
+public:
+    SessionSlot table[SESSION_TABLE_SIZE];
+    int used;
+
+    SessionMap() {
+        used = 0;
+        for (int i = 0; i < SESSION_TABLE_SIZE; i++) {
+            table[i].state = SLOT_EMPTY;
+        }
+    }
+
+    int hashFunction(string token) {
+        int sum = 0;
+        for (int i = 0; i < (int)token.size(); i++) {
+            sum = sum + (unsigned char)token[i];
+        }
+        return sum % SESSION_TABLE_SIZE;
+    }
+
+    bool isFull() {
+        return used >= MAX_SESSIONS;
+    }
+
+    // add a login, returns false if there is no room
+    bool insert(string token, string username) {
+        if (isFull()) {
+            return false;
+        }
+        int start = hashFunction(token);
+        for (int i = 0; i < SESSION_TABLE_SIZE; i++) {
+            int slot = (start + i) % SESSION_TABLE_SIZE;
+            if (table[slot].state != SLOT_USED) {
+                table[slot].token = token;
+                table[slot].username = username;
+                table[slot].state = SLOT_USED;
+                used++;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // find the slot of a token, returns -1 if the token is not valid
+    int findSlot(string token) {
+        int start = hashFunction(token);
+        for (int i = 0; i < SESSION_TABLE_SIZE; i++) {
+            int slot = (start + i) % SESSION_TABLE_SIZE;
+            if (table[slot].state == SLOT_EMPTY) {
+                return -1;
+            }
+            if (table[slot].state == SLOT_USED && table[slot].token == token) {
+                return slot;
+            }
+        }
+        return -1;
+    }
+
+    // returns the username of this token, or "" if the token is not valid
+    string find(string token) {
+        int slot = findSlot(token);
+        if (slot == -1) {
+            return "";
+        }
+        return table[slot].username;
+    }
+
+    void remove(string token) {
+        int slot = findSlot(token);
+        if (slot != -1) {
+            table[slot].state = SLOT_DELETED;
+            used--;
+        }
+    }
+};
+
+// make a random token for a login
+string makeToken() {
+    string letters = "abcdefghijklmnopqrstuvwxyz0123456789";
+    string token = "";
+    for (int i = 0; i < 24; i++) {
+        token += letters[rand() % letters.size()];
+    }
+    return token;
+}
+
+// only one request is handled at a time, so the data is never changed by two requests together
+mutex appLock;
+
+// start the server and wait for requests from the browser
+void runWebServer(Train trains[], int &count, int maxTrains, TicketList &tickets, WaitingQueue waitQueues[],
+                  UndoStack &undoStack, UserMap &users, StationGraph &railMap, int &nextPnr) {
+    srand((unsigned)time(NULL));
+    SessionMap sessions;
+    httplib::Server server;
+
+    // the web page files are in the ui folder
+    server.set_mount_point("/", "./ui");
+
+    // register a new passenger
+    server.Post("/api/register", [&](const httplib::Request &req, httplib::Response &res) {
+        lock_guard<mutex> lock(appLock);
+        string name = req.get_param_value("name");
+        string username = req.get_param_value("username");
+        string password = req.get_param_value("password");
+
+        string answer;
+        if (name == "" || username == "" || password == "" || hasBar(name) || hasBar(username) || hasBar(password)) {
+            answer = "{\"ok\":false,\"message\":\"Fill in every field. The | character is not allowed.\"}";
+        } else if (users.isFull()) {
+            answer = "{\"ok\":false,\"message\":\"The user limit has been reached\"}";
+        } else {
+            User u;
+            u.name = name;
+            u.username = username;
+            u.password = hashPassword(password);
+            u.role = "PASSENGER";
+            if (users.insert(u) == false) {
+                answer = "{\"ok\":false,\"message\":\"That username is already taken\"}";
+            } else {
+                saveUsers(users);
+                answer = "{\"ok\":true,\"message\":\"Account created. You can sign in now.\"}";
+            }
+        }
+        res.set_content(answer, "application/json");
+    });
+
+    // login: check the password, then give the browser a token
+    server.Post("/api/login", [&](const httplib::Request &req, httplib::Response &res) {
+        lock_guard<mutex> lock(appLock);
+        string username = req.get_param_value("username");
+        string password = req.get_param_value("password");
+
+        User* u = users.search(username);
+        string answer;
+        if (u == NULL || u->password != hashPassword(password)) {
+            answer = "{\"ok\":false,\"message\":\"Wrong username or password\"}";
+        } else if (sessions.isFull()) {
+            answer = "{\"ok\":false,\"message\":\"The server is busy, try again later\"}";
+        } else {
+            string token = makeToken();
+            sessions.insert(token, u->username);
+            answer = "{\"ok\":true,\"token\":" + jsonText(token) + ",\"name\":" + jsonText(u->name)
+                   + ",\"username\":" + jsonText(u->username) + ",\"role\":" + jsonText(u->role) + "}";
+        }
+        res.set_content(answer, "application/json");
+    });
+
+    // who is logged in with this token?
+    server.Get("/api/me", [&](const httplib::Request &req, httplib::Response &res) {
+        lock_guard<mutex> lock(appLock);
+        string username = sessions.find(req.get_header_value("X-Token"));
+        User* u = NULL;
+        if (username != "") {
+            u = users.search(username);
+        }
+        string answer;
+        if (u == NULL) {
+            answer = "{\"ok\":false}";
+        } else {
+            answer = "{\"ok\":true,\"name\":" + jsonText(u->name) + ",\"username\":" + jsonText(u->username)
+                   + ",\"role\":" + jsonText(u->role) + "}";
+        }
+        res.set_content(answer, "application/json");
+    });
+
+    // logout: forget the token
+    server.Post("/api/logout", [&](const httplib::Request &req, httplib::Response &res) {
+        lock_guard<mutex> lock(appLock);
+        sessions.remove(req.get_header_value("X-Token"));
+        res.set_content("{\"ok\":true}", "application/json");
+    });
+
+    // the list of trains (anyone can see it)
+    server.Get("/api/trains", [&](const httplib::Request &req, httplib::Response &res) {
+        lock_guard<mutex> lock(appLock);
+        string answer = "{\"ok\":true,\"trains\":[";
+        for (int i = 0; i < count; i++) {
+            if (i > 0) answer += ",";
+            answer += "{\"id\":" + to_string(trains[i].id)
+                    + ",\"name\":" + jsonText(trains[i].name)
+                    + ",\"source\":" + jsonText(trains[i].source)
+                    + ",\"destination\":" + jsonText(trains[i].destination)
+                    + ",\"departure\":" + jsonText(timeString(trains[i].departure))
+                    + ",\"fare\":" + to_string(trains[i].fare)
+                    + ",\"seats\":" + to_string(trains[i].seats) + "}";
+        }
+        answer += "]}";
+        res.set_content(answer, "application/json");
+    });
+
+    cout << "Web server started. Open http://localhost:8080 in your browser." << endl;
+    cout << "Press Ctrl + C in this window to stop it." << endl;
+    if (server.listen("127.0.0.1", 8080) == false) {
+        cout << "Could not start the server. Is port 8080 already in use?" << endl;
+    }
+}
+
+#endif
+
+int main(int argc, char* argv[]) {
     const int MAX = 20;
     Train trains[MAX];
     int count = 0;
@@ -2672,9 +3037,19 @@ int main() {
     User admin;
     admin.name = "System Admin";
     admin.username = "admin";
-    admin.password = "admin123";
+    admin.password = hashPassword("admin123");
     admin.role = "ADMIN";
     users.insert(admin);
+
+    // "railway web" starts the web server instead of the console menu
+    if (argc > 1 && string(argv[1]) == "web") {
+#ifdef WEB_SERVER
+        runWebServer(trains, count, MAX, tickets, waitQueues, undoStack, users, railMap, nextPnr);
+#else
+        cout << "This build has no web server. Build it with -DWEB_SERVER (see the steps in the chat)." << endl;
+#endif
+        return 0;
+    }
 
     int choice = -1;
     while (choice != 0) {
