@@ -1,256 +1,566 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Railway Reservation and Scheduling System</title>
-<style>
-:root{
-  --ink:#0c1822;       /* page background, night platform */
-  --board:#122230;     /* departure board */
-  --rule:#243849;      /* thin lines */
-  --text:#e9eff4;
-  --mute:#8da1b3;
-  --signal:#ffb347;    /* departure board amber */
-  --ok:#62d6a4;
-  --bad:#ff7d72;
-  --font:Bahnschrift,"DIN Alternate","Segoe UI Variable","Segoe UI",system-ui,sans-serif;
-}
-*{box-sizing:border-box}
-html,body{margin:0}
-body{background:var(--ink);color:var(--text);font:16px/1.5 var(--font);min-height:100vh}
-a,button,input{font:inherit}
-header{display:flex;justify-content:space-between;align-items:baseline;gap:16px;flex-wrap:wrap;
-  padding:20px clamp(16px,4vw,48px);border-bottom:1px solid var(--rule)}
-header h1{margin:0;font-size:1.25rem;font-weight:600;letter-spacing:.01em}
-header p{margin:0;color:var(--mute);font-size:.9rem}
-main{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(280px,1fr);gap:clamp(24px,4vw,56px);
-  padding:clamp(20px,4vw,48px);max-width:1200px;margin:0 auto}
-
-/* departure board */
-.board h2{margin:0 0 4px;font-size:1.9rem;font-weight:600}
-.board .sub{margin:0 0 20px;color:var(--mute)}
-.rows{background:var(--board);border:1px solid var(--rule);border-radius:6px}
-.row{display:grid;grid-template-columns:5.2rem minmax(0,1fr) auto;gap:6px 18px;align-items:center;
-  padding:14px 18px;border-bottom:1px solid var(--rule)}
-.row:last-child{border-bottom:0}
-.time{font-size:2rem;line-height:1;font-weight:600;color:var(--signal);font-variant-numeric:tabular-nums}
-.route b{font-weight:600}
-.route span{display:block;color:var(--mute);font-size:.9rem}
-.right{text-align:right;font-variant-numeric:tabular-nums}
-.right .fare{display:block}
-.seats{font-size:.9rem}
-.seats.ok{color:var(--ok)} .seats.full{color:var(--bad)}
-.empty{padding:28px 18px;color:var(--mute)}
-
-/* account panel */
-.panel{align-self:start}
-.tabs{display:flex;gap:22px;border-bottom:1px solid var(--rule);margin-bottom:22px}
-.tabs button{background:none;border:0;color:var(--mute);padding:8px 0;cursor:pointer;
-  border-bottom:2px solid transparent;margin-bottom:-1px}
-.tabs button[aria-selected="true"]{color:var(--text);border-bottom-color:var(--signal)}
-label{display:block;margin:0 0 14px;color:var(--mute);font-size:.9rem}
-input{display:block;width:100%;margin-top:6px;padding:11px 12px;color:var(--text);
-  background:var(--board);border:1px solid var(--rule);border-radius:4px}
-input:focus-visible,button:focus-visible{outline:2px solid var(--signal);outline-offset:2px}
-.go{width:100%;margin-top:6px;padding:12px;background:var(--signal);color:#1b1200;border:0;
-  border-radius:4px;font-weight:600;cursor:pointer}
-.go:hover{filter:brightness(1.08)}
-.quiet{background:none;border:1px solid var(--rule);color:var(--text);padding:9px 16px;border-radius:4px;cursor:pointer}
-#message{min-height:1.5em;margin:14px 0 0;font-size:.95rem}
-#message.error{color:var(--bad)} #message.good{color:var(--ok)}
-.who h2{margin:0 0 2px;font-size:1.4rem}
-.who p{margin:0 0 18px;color:var(--mute)}
-[hidden]{display:none !important}
-
-@media (max-width:820px){
-  main{grid-template-columns:1fr}
-  .panel{order:-1}
-}
-@media (max-width:480px){
-  .row{grid-template-columns:4.2rem minmax(0,1fr)}
-  .row .right{grid-column:2;text-align:left}
-  .time{font-size:1.6rem}
-}
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Safar سفر — Reservation &amp; Scheduling</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;600&family=Noto+Nastaliq+Urdu:wght@500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+  <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;600&family=Noto+Nastaliq+Urdu:wght@500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet"></noscript>
 </head>
 <body>
-<header>
-  <h1>Railway Reservation and Scheduling System</h1>
-  <p>CS-222 Data Structures and Algorithms, GIKI</p>
-</header>
+  <header class="nav">
+    <div class="nav-inner">
+      <a href="#top" class="brand">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M3 16h13.8c2.6 0 4.2-1.1 4.2-2.9 0-1.9-2.2-4.6-6.2-4.6H5.2C3.9 8.5 3 9.5 3 10.8V16Z" stroke="#1d1d1f" stroke-width="1.8"/>
+          <path d="M12.5 11.5h5.2" stroke="#5b1a2c" stroke-width="2" stroke-linecap="round"/>
+          <path d="M2 19h20" stroke="#86868b" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+        <span class="brand-wordmark">
+          <span class="brand-en">Safar</span>
+          <span class="brand-sep" aria-hidden="true"></span>
+          <span class="brand-ur" lang="ur" dir="rtl">سفر</span>
+        </span>
+      </a>
 
-<main>
-  <section class="board" aria-labelledby="boardTitle">
-    <h2 id="boardTitle">Departures</h2>
-    <p class="sub">Every train in the system, straight from the C++ program.</p>
-    <div class="rows" id="rows"><p class="empty">Loading trains...</p></div>
+      <nav class="nav-links" aria-label="Sections">
+        <a class="nav-link active" href="#departures">Departures</a>
+        <a class="nav-link" href="#network">Routes</a>
+        <a class="nav-link" href="#tickets">Tickets</a>
+        <a class="nav-link" href="#admin" id="navAdmin" hidden>Operations</a>
+      </nav>
+
+      <div class="nav-auth">
+        <div id="guestActions" class="guest-actions">
+          <button class="nav-signin" id="openLoginBtn" type="button">Sign in</button>
+          <button class="btn btn-dark btn-sm" id="openRegisterBtn" type="button">Create account</button>
+        </div>
+        <div id="userChip" class="user-pill" hidden>
+          <strong id="userName">Passenger</strong>
+          <span id="userRole">Passenger</span>
+          <button class="nav-signin nav-signout" id="logoutBtn" type="button">Sign out</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- 3D Scroll & Cursor Driven Showcase -->
+  <section class="hero-section" id="top">
+    <div class="hero-sticky">
+      <canvas id="train3dCanvas" class="hero-canvas" aria-label="Interactive 3D bullet train"></canvas>
+      <div class="hero-fallback" aria-hidden="true"></div>
+      <div class="hero-text" id="heroText">
+        <p class="hero-eyebrow"><span>Safar</span> <span class="eyebrow-dot">·</span> <span class="brand-ur-inline" lang="ur" dir="rtl">سفر</span></p>
+        <h1 class="hero-title">It’s not about the destination<br><span class="hero-title-accent">It’s about the journey</span></h1>
+        <p class="hero-subtitle">Live schedules, seat-by-seat coach diagrams, and direct connections across the country</p>
+        <div class="hero-cta-row">
+          <a href="#departures" class="btn btn-primary btn-lg">Book a journey</a>
+          <a href="#network" class="btn-link">
+            <span>Plan a route</span>
+            <svg class="icon-16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </a>
+        </div>
+      </div>
+    </div>
   </section>
 
-  <section class="panel" aria-label="Account">
-    <div id="guest">
-      <div class="tabs" role="tablist">
-        <button role="tab" id="tabLogin" aria-selected="true">Sign in</button>
-        <button role="tab" id="tabRegister" aria-selected="false">Create account</button>
+  <!-- Booking panel -->
+  <section class="booking-wrap" aria-label="Quick booking">
+    <div class="booking-card">
+      <div class="booking-tabs" role="tablist">
+        <button class="booking-tab active" id="quickTabBook" type="button" role="tab">Book</button>
+        <button class="booking-tab" id="quickTabPnr" type="button" role="tab">Manage booking</button>
+        <button class="booking-tab" id="quickTabTime" type="button" role="tab">Timetable</button>
       </div>
 
-      <form id="loginForm">
-        <label>Username<input name="username" autocomplete="username" required></label>
-        <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
-        <button class="go" type="submit">Sign in</button>
-      </form>
+      <div class="booking-pane" id="quickPaneBook">
+        <label class="booking-field">
+          <span>From</span>
+          <select id="quickFrom"><option value="">Any station</option></select>
+        </label>
+        <button class="swap-btn" id="quickSwapBtn" type="button" aria-label="Swap stations">
+          <svg class="icon-16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M10.5 3L13.5 6H2.5M5.5 13L2.5 10H13.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <label class="booking-field">
+          <span>To</span>
+          <select id="quickTo"><option value="">Any station</option></select>
+        </label>
+        <label class="booking-field">
+          <span>Show first</span>
+          <select id="quickSort">
+            <option value="dep">Earliest departure</option>
+            <option value="fare">Lowest fare</option>
+            <option value="">Default order</option>
+          </select>
+        </label>
+        <button class="btn btn-primary btn-lg booking-go" id="quickSearchBtn" type="button">Search trains</button>
+      </div>
 
-      <form id="registerForm" hidden>
-        <label>Full name<input name="name" autocomplete="name" required></label>
-        <label>Username<input name="username" autocomplete="username" required></label>
-        <label>Password<input name="password" type="password" autocomplete="new-password" required></label>
-        <button class="go" type="submit">Create account</button>
-      </form>
+      <div class="booking-pane" id="quickPanePnr" hidden>
+        <label class="booking-field wide">
+          <span>PNR number</span>
+          <input id="quickPnr" type="number" placeholder="e.g. 1004">
+        </label>
+        <button class="btn btn-primary btn-lg booking-go" id="quickPnrBtn" type="button">Retrieve booking</button>
+      </div>
+
+      <div class="booking-pane" id="quickPaneTime" hidden>
+        <label class="booking-field wide">
+          <span>Departing after (HHMM)</span>
+          <input id="quickTime" maxlength="4" value="0800" placeholder="0800">
+        </label>
+        <button class="btn btn-primary btn-lg booking-go" id="quickTimeBtn" type="button">Show next trains</button>
+      </div>
     </div>
-
-    <div id="member" class="who" hidden>
-      <h2 id="whoName"></h2>
-      <p id="whoRole"></p>
-      <button class="quiet" id="logout">Sign out</button>
-    </div>
-
-    <p id="message" role="status" aria-live="polite"></p>
   </section>
-</main>
 
-<script>
-// The page only asks questions and shows answers. All the real work is done by the C++ program.
-var token = sessionStorage.getItem('railToken') || '';
+  <!-- Highlights -->
+  <section class="highlights">
+    <div class="container">
+      <div class="tile-grid">
+        <article class="tile tile-hero reveal">
+          <p class="tile-eyebrow">The network</p>
+          <h2>Built for distance,<br>tuned for speed</h2>
+          <div class="tile-stats">
+            <div><strong id="statStations">–</strong><span>Stations</span></div>
+            <div><strong id="statKm">–</strong><span>km of track</span></div>
+            <div><strong id="statTrains">–</strong><span>Daily services</span></div>
+          </div>
+        </article>
+        <article class="tile reveal">
+          <p class="tile-eyebrow">Seat selection</p>
+          <h3>Pick your exact seat</h3>
+          <p>An interactive coach diagram shows every window and aisle seat before you confirm.</p>
+          <div class="tile-seats" aria-hidden="true">
+            <i></i><i></i><b></b><i class="on"></i><i></i>
+            <i></i><i class="off"></i><b></b><i></i><i></i>
+            <i></i><i></i><b></b><i></i><i class="off"></i>
+          </div>
+        </article>
+        <article class="tile reveal">
+          <p class="tile-eyebrow">Route planner</p>
+          <h3>Shortest path or fewest stops</h3>
+          <p>Compare total track distance and intermediate stops between any two stations.</p>
+          <a class="btn-link tile-cta" href="#network">
+            <span>Open route planner</span>
+            <svg class="icon-16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </a>
+        </article>
+        <article class="tile tile-soft reveal">
+          <p class="tile-eyebrow">Waiting list</p>
+          <h3>Automatic waitlist upgrades</h3>
+          <p>When a coach fills up, you join the queue in order and receive a seat automatically when a cancellation opens one.</p>
+        </article>
+      </div>
+    </div>
+  </section>
 
-function $(id) { return document.getElementById(id); }
+  <!-- Band 1: Departures & Booking -->
+  <section class="band" id="departures">
+    <div class="container">
+      <div class="band-header reveal">
+        <div>
+          <h2>Departures</h2>
+          <p>Filter schedules, search by train number, inspect stops, or reserve a seat</p>
+        </div>
+        <button class="btn btn-secondary btn-sm" id="refreshTrainsBtn" type="button">Refresh</button>
+      </div>
 
-// send a request to the C++ server and return its answer
-async function api(path, data) {
-  var options = { headers: { 'X-Token': token } };
-  if (data) {
-    options.method = 'POST';
-    options.body = new URLSearchParams(data);
-  }
-  var response = await fetch(path, options);
-  return response.json();
-}
+      <div class="card filter-card reveal">
+        <div class="filter-bar">
+          <label class="field">
+            From
+            <select class="input" id="filterFrom"><option value="">All stations</option></select>
+          </label>
+          <label class="field">
+            To
+            <select class="input" id="filterTo"><option value="">All stations</option></select>
+          </label>
+          <label class="field">
+            Sort
+            <select class="input" id="sortSelect">
+              <option value="">Default order</option>
+              <option value="dep">Departure time</option>
+              <option value="fare">Lowest fare</option>
+            </select>
+          </label>
+          <label class="field">
+            Train ID
+            <input class="input" id="searchTrainId" type="number" min="1" placeholder="e.g. 2">
+          </label>
+          <button class="btn btn-primary" id="applyFiltersBtn" type="button">Find</button>
+          <button class="btn btn-secondary" id="resetFiltersBtn" type="button">Reset</button>
+        </div>
+      </div>
 
-function say(text, kind) {
-  var box = $('message');
-  box.textContent = text;
-  box.className = kind || '';
-}
+      <div class="departures-grid">
+        <div class="train-list reveal" id="trainsGrid">
+          <div class="empty-box">Loading schedules</div>
+        </div>
 
-// ----- departures board -----
-function addText(parent, tag, className, text) {
-  var el = document.createElement(tag);
-  if (className) el.className = className;
-  el.textContent = text;
-  parent.appendChild(el);
-  return el;
-}
+        <aside class="side-stack">
+          <div class="card reveal">
+            <h3 class="card-title">Upcoming departures</h3>
+            <p class="card-sub">Next three departures after a chosen time</p>
+            <div class="inline-form">
+              <label class="field field-grow">
+                Time (HHMM)
+                <input class="input" id="nextDepTime" value="0800" maxlength="4" placeholder="0800">
+              </label>
+              <button class="btn btn-dark" id="findNextDepBtn" type="button">Lookup</button>
+            </div>
+            <div id="nextDepResults"></div>
+          </div>
 
-async function loadTrains() {
-  var rows = $('rows');
-  try {
-    var data = await api('/api/trains');
-    rows.textContent = '';
-    if (!data.trains || data.trains.length === 0) {
-      addText(rows, 'p', 'empty', 'No trains yet. An admin can add the first one.');
-      return;
-    }
-    data.trains.forEach(function (t) {
-      var row = document.createElement('div');
-      row.className = 'row';
-      addText(row, 'div', 'time', t.departure);
+          <div class="card reveal">
+            <h3 class="card-title">Account &amp; notices</h3>
+            <p class="card-sub">
+              Sign in to reserve seats, join waiting lists, or manage your bookings
+            </p>
+            <div id="sidebarGuestNote">
+              <button class="btn btn-primary btn-sm" id="sidebarSignInBtn" type="button">Sign in</button>
+            </div>
+            <div id="sidebarNotifs" hidden>
+              <span class="pill pill-ok notif-badge">Notifications</span>
+              <div id="notifList" class="notif-list"></div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </section>
 
-      var route = document.createElement('div');
-      route.className = 'route';
-      var title = addText(route, 'b', '', t.name);
-      addText(route, 'span', '', 'Train ' + t.id + ': ' + t.source + ' to ' + t.destination);
-      row.appendChild(route);
+  <!-- Band 2: Route & Network -->
+  <section class="band band-tinted" id="network">
+    <div class="container">
+      <div class="band-header reveal">
+        <div>
+          <h2>Route planner</h2>
+          <p>Compare connections by shortest track distance or fewest intermediate stops</p>
+        </div>
+        <span class="mono-meta" id="networkCounts">0 stations · 0 tracks</span>
+      </div>
 
-      var right = document.createElement('div');
-      right.className = 'right';
-      addText(right, 'span', 'fare', 'Rs ' + t.fare);
-      if (t.seats > 0) {
-        addText(right, 'span', 'seats ok', t.seats + (t.seats === 1 ? ' seat left' : ' seats left'));
-      } else {
-        addText(right, 'span', 'seats full', 'Full, waiting list open');
-      }
-      row.appendChild(right);
-      rows.appendChild(row);
-    });
-  } catch (e) {
-    rows.textContent = '';
-    addText(rows, 'p', 'empty', 'Cannot reach the C++ server. Is it still running?');
-  }
-}
+      <div class="network-grid">
+        <div class="map-frame reveal">
+          <svg id="networkSvg" viewBox="0 0 820 410" role="img" aria-label="Railway station network map"></svg>
+        </div>
 
-// ----- sign in / register -----
-function showTab(which) {
-  var login = (which === 'login');
-  $('loginForm').hidden = !login;
-  $('registerForm').hidden = login;
-  $('tabLogin').setAttribute('aria-selected', login);
-  $('tabRegister').setAttribute('aria-selected', !login);
-  say('');
-}
-$('tabLogin').onclick = function () { showTab('login'); };
-$('tabRegister').onclick = function () { showTab('register'); };
+        <div class="side-stack">
+          <div class="card reveal">
+            <h3 class="card-title card-title-spaced">Find a route</h3>
+            <div class="form-stack">
+              <label class="field">
+                Origin
+                <select class="input" id="routeFrom"></select>
+              </label>
+              <label class="field">
+                Destination
+                <select class="input" id="routeTo"></select>
+              </label>
+              <label class="field">
+                Priority
+                <select class="input" id="routeMode">
+                  <option value="shortest">Shortest distance</option>
+                  <option value="fewest">Fewest stops</option>
+                </select>
+              </label>
+              <button class="btn btn-primary" id="computeRouteBtn" type="button">Calculate route</button>
+            </div>
 
-function showAccount(user) {
-  $('guest').hidden = !!user;
-  $('member').hidden = !user;
-  if (user) {
-    $('whoName').textContent = user.name;
-    $('whoRole').textContent = (user.role === 'ADMIN' ? 'Admin' : 'Passenger') + ', signed in as ' + user.username;
-  }
-}
+            <div class="route-box" id="routeResultBox" hidden>
+              <div class="row-between">
+                <strong id="routeMetaTitle">Route</strong>
+                <span class="pill pill-ok" id="routeFareEst">Rs 0</span>
+              </div>
+              <p id="routeStatsText" class="route-stats-text"></p>
+              <div class="stop-chips" id="routeStopsList"></div>
+            </div>
+          </div>
 
-$('loginForm').onsubmit = async function (event) {
-  event.preventDefault();
-  var form = new FormData(event.target);
-  var answer = await api('/api/login', { username: form.get('username'), password: form.get('password') });
-  if (!answer.ok) { say(answer.message, 'error'); return; }
-  token = answer.token;
-  sessionStorage.setItem('railToken', token);
-  event.target.reset();
-  say('');
-  showAccount(answer);
-};
+          <div class="card reveal">
+            <div class="row-between">
+              <div>
+                <h3 class="card-title">Recent searches</h3>
+                <p class="card-caption">Latest route lookups in this session</p>
+              </div>
+              <button class="btn btn-secondary btn-sm" id="popSearchBtn" type="button">Clear latest</button>
+            </div>
+            <div class="stack-list" id="searchHistoryList">
+              <div class="empty-box empty-box-sm">Sign in and calculate a route</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
 
-$('registerForm').onsubmit = async function (event) {
-  event.preventDefault();
-  var form = new FormData(event.target);
-  var answer = await api('/api/register', {
-    name: form.get('name'), username: form.get('username'), password: form.get('password')
-  });
-  if (!answer.ok) { say(answer.message, 'error'); return; }
-  event.target.reset();
-  showTab('login');
-  say(answer.message, 'good');
-};
+  <!-- Band 3: My Tickets & PNR -->
+  <section class="band" id="tickets">
+    <div class="container">
+      <div class="band-header reveal">
+        <div>
+          <h2>Tickets</h2>
+          <p>Look up a reservation by PNR, sort by fare, or undo your latest booking</p>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-secondary btn-sm" id="sortMyTicketsBtn" type="button">Sort by fare</button>
+          <button class="btn btn-dark btn-sm" id="undoBookingBtn" type="button">Undo last booking</button>
+        </div>
+      </div>
 
-$('logout').onclick = async function () {
-  await api('/api/logout', {});
-  token = '';
-  sessionStorage.removeItem('railToken');
-  showAccount(null);
-  say('You are signed out.', 'good');
-};
+      <div class="card filter-card reveal">
+        <div class="ticket-controls">
+          <div class="inline-lookup">
+            <label class="field">
+              PNR number
+              <input class="input input-pnr" id="lookupPnrInput" type="number" placeholder="e.g. 1001">
+            </label>
+            <button class="btn btn-primary" id="lookupPnrBtn" type="button">Lookup</button>
+          </div>
 
-// when the page opens: show the trains, and check if the saved token is still valid
-(async function start() {
-  loadTrains();
-  if (token) {
-    try {
-      var me = await api('/api/me');
-      showAccount(me.ok ? me : null);
-      if (!me.ok) { token = ''; sessionStorage.removeItem('railToken'); }
-    } catch (e) { showAccount(null); }
-  }
-})();
-</script>
+          <div class="recent-pnr-bar">
+            <span class="meta-label">Recent bookings</span>
+            <div id="undoStackPills" class="tag-row">
+              <span class="mono-tag">None</span>
+            </div>
+          </div>
+        </div>
+
+        <div id="lookupResultBox" class="route-box" hidden></div>
+      </div>
+
+      <div class="ticket-grid reveal" id="myTicketsGrid">
+        <div class="empty-box">Sign in to view your tickets</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Band 4: Operations (shown only for ADMIN) -->
+  <section class="band band-tinted" id="admin" hidden>
+    <div class="container">
+      <div class="band-header">
+        <div>
+          <h2>Operations</h2>
+          <p>Manage fleet schedules, stations, tracks, and passenger records</p>
+        </div>
+        <button class="btn btn-secondary btn-sm" id="adminRefreshBtn" type="button">Refresh data</button>
+      </div>
+
+      <div class="kpi-strip" id="adminKpis"></div>
+
+      <div class="admin-grid">
+        <div class="card">
+          <h3 class="card-title card-title-spaced">Add train</h3>
+          <form id="addTrainForm" class="form-stack">
+            <label class="field">Train name<input class="input" name="name" required placeholder="Karakoram Express"></label>
+            <div class="two-col-grid">
+              <label class="field">Source<select class="input" name="source" id="adminTrainSource"></select></label>
+              <label class="field">Destination<select class="input" name="destination" id="adminTrainDest"></select></label>
+            </div>
+            <div class="two-col-grid">
+              <label class="field">Departure (HHMM)<input class="input" name="departure" type="number" required placeholder="1530"></label>
+              <label class="field">Seats (1–100)<input class="input" name="seats" type="number" min="1" max="100" required placeholder="24"></label>
+            </div>
+            <button class="btn btn-primary" type="submit">Add train</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title card-title-spaced">Stations &amp; tracks</h3>
+          <form id="addStationForm" class="inline-form">
+            <label class="field field-grow">New station<input class="input" name="name" required placeholder="Quetta"></label>
+            <button class="btn btn-primary" type="submit">Add</button>
+          </form>
+          <form id="saveTrackForm" class="inline-form inline-form-wrap">
+            <label class="field field-grow">From<select class="input" name="from" id="adminTrackFrom"></select></label>
+            <label class="field field-grow">To<select class="input" name="to" id="adminTrackTo"></select></label>
+            <label class="field">km<input class="input input-km" name="km" type="number" min="1" max="5000" required></label>
+            <button class="btn btn-dark" type="submit">Save track</button>
+          </form>
+          <form id="removeStationForm" class="inline-form inline-form-last">
+            <label class="field field-grow">Remove station<select class="input" name="name" id="adminRemoveStationSelect"></select></label>
+            <button class="btn btn-danger" type="submit">Remove</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title card-title-spaced">Most booked trains</h3>
+          <div id="mostBookedBars"></div>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title card-title-spaced">Passenger directory</h3>
+          <div class="inline-form">
+            <label class="field field-grow">Search username<input class="input" id="bstSearchInput" placeholder="username"></label>
+            <button class="btn btn-primary" id="bstSearchBtn" type="button">Search</button>
+          </div>
+          <div id="bstSearchOut" class="route-box" hidden></div>
+          <div id="bstInfoBox" class="meta-note"></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Username</th><th>Name</th><th></th></tr></thead>
+              <tbody id="adminPassengersBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title card-title-spaced">Waiting lists &amp; PNR index</h3>
+          <div id="adminQueuesBox" class="admin-index-group"></div>
+          <div id="adminHashBox"></div>
+        </div>
+
+        <div class="card admin-span-all">
+          <h3 class="card-title card-title-spaced">All reservations</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>PNR</th><th>Passenger</th><th>Account</th><th>Train</th><th>Route</th><th>Class</th><th>Seat</th><th>Fare</th><th>Status</th><th></th></tr>
+              </thead>
+              <tbody id="adminTicketsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <div class="footer-inner">
+      <div class="footer-brand">
+        <span>Safar</span>
+        <span class="brand-sep" aria-hidden="true"></span>
+        <span class="brand-ur" lang="ur" dir="rtl">سفر</span>
+      </div>
+      <div class="footer-links">
+        <a href="#departures">Departures</a>
+        <a href="#network">Route planner</a>
+        <a href="#tickets">Manage booking</a>
+      </div>
+      <p class="footer-fine">Reservation &amp; Scheduling System · Fares are calculated from the shortest track distance.</p>
+    </div>
+  </footer>
+
+  <!-- Auth Modal -->
+  <div class="modal-backdrop" id="authModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
+      <div class="modal-head">
+        <div>
+          <h3 id="authModalTitle">Sign in</h3>
+          <p class="modal-sub">Access seat reservations and ticket management</p>
+        </div>
+        <button class="btn btn-secondary btn-sm" id="closeAuthModal" type="button">Close</button>
+      </div>
+
+      <div class="btn-row modal-tabs">
+        <button class="btn btn-sm btn-dark" id="authTabLogin" type="button">Sign in</button>
+        <button class="btn btn-sm btn-secondary" id="authTabRegister" type="button">Create account</button>
+      </div>
+
+      <form id="loginForm" class="form-stack">
+        <label class="field">Username<input class="input" name="username" autocomplete="username" required></label>
+        <label class="field">Password<input class="input" name="password" type="password" autocomplete="current-password" required></label>
+        <button class="btn btn-primary" type="submit">Sign in</button>
+      </form>
+
+      <form id="registerForm" class="form-stack" hidden>
+        <label class="field">Full name<input class="input" name="name" autocomplete="name" required></label>
+        <label class="field">Username<input class="input" name="username" autocomplete="username" required></label>
+        <label class="field">Password<input class="input" name="password" type="password" autocomplete="new-password" required></label>
+        <button class="btn btn-primary" type="submit">Create account</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Coach Seat Map Modal -->
+  <div class="modal-backdrop" id="seatModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="seatModalTitle">
+      <div class="modal-head">
+        <div>
+          <h3 id="seatModalTitle">Select seat</h3>
+          <p id="seatModalSub" class="modal-sub"></p>
+        </div>
+        <button class="btn btn-secondary btn-sm" id="closeSeatModal" type="button">Close</button>
+      </div>
+
+      <div class="seat-class-bar">
+        <label class="field field-grow">
+          Travel class
+          <select class="input" id="bookClassSelect">
+            <option value="ECONOMY">Economy</option>
+            <option value="BUSINESS">Business (+50%)</option>
+          </select>
+        </label>
+        <div class="field">
+          Fare
+          <div class="mono-tag fare-preview-box" id="bookFarePreview">Rs 0</div>
+        </div>
+      </div>
+
+      <!-- Mini Train Silhouette Showing Active Coach -->
+      <div class="train-overview-strip" aria-hidden="true">
+        <div class="mini-car tail">Car 3</div>
+        <div class="mini-coupler"></div>
+        <div class="mini-car active" id="coachBarEcon">Economy</div>
+        <div class="mini-coupler"></div>
+        <div class="mini-car lead" id="coachBarBiz">Business</div>
+      </div>
+
+      <div class="seat-legend">
+        <span class="legend-item"><span class="legend-swatch"></span>Available</span>
+        <span class="legend-item"><span class="legend-swatch selected"></span>Selected</span>
+        <span class="legend-item"><span class="legend-swatch taken"></span>Occupied</span>
+      </div>
+
+      <div class="coach-diagram-wrap">
+        <div class="coach-shell">
+          <div class="coach-nose">
+            <div class="coach-windshield"></div>
+            <span class="coach-nose-label">Front of train</span>
+          </div>
+          <div class="coach-body">
+            <div class="coach-col-headers">
+              <span>Window</span><span>Aisle</span><span>Row</span><span>Aisle</span><span>Window</span>
+            </div>
+            <div id="seatCoachContainer" class="seat-rows-stack"></div>
+          </div>
+          <div class="coach-tail">Rear vestibule</div>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <span id="selectedSeatNote" class="modal-sub">Auto-assign first available seat</span>
+        <button class="btn btn-primary" id="confirmBookingBtn" type="button">Confirm booking</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Train Route Modal -->
+  <div class="modal-backdrop" id="routeModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="routeModalTitle">
+      <div class="modal-head">
+        <div>
+          <h3 id="routeModalTitle">Train route</h3>
+          <p id="routeModalSub" class="modal-sub">Station stops along route</p>
+        </div>
+        <button class="btn btn-secondary btn-sm" id="closeRouteModal" type="button">Close</button>
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-secondary btn-sm" id="prevStopBtn" type="button">Previous</button>
+        <button class="btn btn-primary btn-sm" id="nextStopBtn" type="button">Next</button>
+        <button class="btn btn-secondary btn-sm" id="reverseRouteBtn" type="button">Reverse</button>
+      </div>
+      <div class="route-stepper" id="routeStepperList"></div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+  <script type="module" src="hero3d.js"></script>
 </body>
 </html>
