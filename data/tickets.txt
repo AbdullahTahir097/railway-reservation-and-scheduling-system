@@ -1,3 +1,2 @@
-1001|abdullah|3|Lahore|Peshawar|1380|CONFIRMED|abd|0|ECONOMY
-1002|abdullah|3|Lahore|Peshawar|1380|WAITING|abd|-1|ECONOMY
-1003|abdullah|4|Multan|Lahore|1170|CONFIRMED|abd|3|ECONOMY
+1004|abdullah|3|Lahore|Peshawar|2070|CONFIRMED|abd|0|BUSINESS
+1007|abdullah|1|Karachi|Rawalpindi|6907|CONFIRMED|abd|0|BUSINESS
