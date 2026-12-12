@@ -2803,6 +2803,8 @@ public:
     string token;
     string username;
     int state;        // SLOT_EMPTY, SLOT_USED or SLOT_DELETED
+    UndoStack undoStack;
+    SearchStack searchHistory;
 };
 
 class SessionMap {
@@ -2838,6 +2840,10 @@ public:
         for (int i = 0; i < SESSION_TABLE_SIZE; i++) {
             int slot = (start + i) % SESSION_TABLE_SIZE;
             if (table[slot].state != SLOT_USED) {
+                while (!table[slot].undoStack.isEmpty()) {
+                    table[slot].undoStack.pop();
+                }
+                table[slot].searchHistory = SearchStack();
                 table[slot].token = token;
                 table[slot].username = username;
                 table[slot].state = SLOT_USED;
@@ -2850,6 +2856,7 @@ public:
 
     // find the slot of a token, returns -1 if the token is not valid
     int findSlot(string token) {
+        if (token == "") return -1;
         int start = hashFunction(token);
         for (int i = 0; i < SESSION_TABLE_SIZE; i++) {
             int slot = (start + i) % SESSION_TABLE_SIZE;
@@ -2875,8 +2882,20 @@ public:
     void remove(string token) {
         int slot = findSlot(token);
         if (slot != -1) {
+            while (!table[slot].undoStack.isEmpty()) {
+                table[slot].undoStack.pop();
+            }
+            table[slot].searchHistory = SearchStack();
             table[slot].state = SLOT_DELETED;
             used--;
+        }
+    }
+
+    void removePnrFromAll(int pnr) {
+        for (int i = 0; i < SESSION_TABLE_SIZE; i++) {
+            if (table[i].state == SLOT_USED) {
+                table[i].undoStack.remove(pnr);
+            }
         }
     }
 };
@@ -2891,6 +2910,142 @@ string makeToken() {
     return token;
 }
 
+int parseIntSafe(const string &text, int fallback = -1) {
+    if (text == "") return fallback;
+    int start = 0;
+    if (text[0] == '-') {
+        if (text.size() == 1) return fallback;
+        start = 1;
+    }
+    for (int i = start; i < (int)text.size(); i++) {
+        if (text[i] < '0' || text[i] > '9') return fallback;
+    }
+    try {
+        return stoi(text);
+    } catch (...) {
+        return fallback;
+    }
+}
+
+string ticketJson(Ticket* t) {
+    return "{\"pnr\":" + to_string(t->pnr)
+         + ",\"passengerName\":" + jsonText(t->passengerName)
+         + ",\"trainId\":" + to_string(t->trainId)
+         + ",\"source\":" + jsonText(t->source)
+         + ",\"destination\":" + jsonText(t->destination)
+         + ",\"fare\":" + to_string(t->fare)
+         + ",\"status\":" + jsonText(t->status)
+         + ",\"owner\":" + jsonText(t->owner)
+         + ",\"seat\":" + to_string(t->seat)
+         + ",\"seatLabel\":" + jsonText(seatText(t->seat))
+         + ",\"travelClass\":" + jsonText(t->travelClass) + "}";
+}
+
+string trainJson(const Train &t) {
+    return "{\"id\":" + to_string(t.id)
+         + ",\"name\":" + jsonText(t.name)
+         + ",\"source\":" + jsonText(t.source)
+         + ",\"destination\":" + jsonText(t.destination)
+         + ",\"departure\":" + jsonText(timeString(t.departure))
+         + ",\"departureRaw\":" + to_string(t.departure)
+         + ",\"fare\":" + to_string(t.fare)
+         + ",\"seats\":" + to_string(t.seats) + "}";
+}
+
+string drainNotificationsJson(const string &username) {
+    string arr = "[";
+    int total = notifications.size;
+    bool first = true;
+    for (int i = 0; i < total; i++) {
+        Notification n = notifications.dequeue();
+        if (n.username == username) {
+            if (!first) arr += ",";
+            arr += jsonText(n.message);
+            first = false;
+        } else {
+            notifications.enqueue(n.username, n.message);
+        }
+    }
+    arr += "]";
+    return arr;
+}
+
+void collectInorderJson(PassengerNode* node, string &arr, bool &first) {
+    if (node == NULL) return;
+    collectInorderJson(node->left, arr, first);
+    if (!first) arr += ",";
+    arr += "{\"username\":" + jsonText(node->username) + ",\"name\":" + jsonText(node->name) + "}";
+    first = false;
+    collectInorderJson(node->right, arr, first);
+}
+
+void collectTraversalNames(PassengerNode* node, int mode, string &arr, bool &first) {
+    if (node == NULL) return;
+    if (mode == 1) { // preorder
+        if (!first) arr += ",";
+        arr += jsonText(node->username);
+        first = false;
+    }
+    collectTraversalNames(node->left, mode, arr, first);
+    if (mode == 0) { // inorder
+        if (!first) arr += ",";
+        arr += jsonText(node->username);
+        first = false;
+    }
+    collectTraversalNames(node->right, mode, arr, first);
+    if (mode == 2) { // postorder
+        if (!first) arr += ",";
+        arr += jsonText(node->username);
+        first = false;
+    }
+}
+
+// shared web cancellation & waiting-list promotion helper
+bool cancelTicketWeb(Train trains[], int trainCount, TicketList &tickets, WaitingQueue waitQueues[],
+                     SessionMap &sessions, int pnr, string requiredOwner,
+                     string &outMessage, int &outPromotedPnr) {
+    outPromotedPnr = -1;
+    Ticket* t = tickets.findByPnr(pnr);
+    if (t == NULL) {
+        outMessage = "Ticket not found";
+        return false;
+    }
+    if (requiredOwner != "" && t->owner != requiredOwner) {
+        outMessage = "This ticket does not belong to you";
+        return false;
+    }
+
+    if (t->status == "CONFIRMED") {
+        int pos = linearSearch(trains, trainCount, t->trainId);
+        if (!waitQueues[t->trainId].isEmpty()) {
+            int promotedPnr = waitQueues[t->trainId].dequeue();
+            Ticket* promoted = tickets.findByPnr(promotedPnr);
+            if (promoted != NULL) {
+                promoted->status = "CONFIRMED";
+                promoted->seat = t->seat;
+                outPromotedPnr = promotedPnr;
+                notifications.enqueue(
+                    promoted->owner,
+                    "Your ticket PNR " + to_string(promotedPnr) + " moved from the waiting list to CONFIRMED, seat " + seatText(promoted->seat)
+                );
+            }
+        } else if (pos != -1) {
+            trains[pos].seats++;
+        }
+    } else if (t->status == "WAITING") {
+        waitQueues[t->trainId].remove(pnr);
+    }
+
+    sessions.removePnrFromAll(pnr);
+    tickets.removeByPnr(pnr);
+    saveData(trains, trainCount, tickets);
+    outMessage = "Ticket PNR " + to_string(pnr) + " cancelled";
+    if (outPromotedPnr != -1) {
+        outMessage += ". PNR " + to_string(outPromotedPnr) + " promoted from waiting list.";
+    }
+    return true;
+}
+
 // only one request is handled at a time, so the data is never changed by two requests together
 mutex appLock;
 
@@ -2902,7 +3057,19 @@ void runWebServer(Train trains[], int &count, int maxTrains, TicketList &tickets
     httplib::Server server;
 
     // the web page files are in the ui folder
-    server.set_mount_point("/", "./ui");
+    server.set_default_headers({{"Cache-Control", "no-store, no-cache, must-revalidate"}});
+    if (!server.set_mount_point("/", "./ui")) {
+        if (!server.set_mount_point("/", "../ui")) {
+            cout << "Warning: could not find the ui folder from current directory." << endl;
+        }
+    }
+
+    auto authUser = [&](const httplib::Request &req, int *outSlot = NULL) -> User* {
+        int slot = sessions.findSlot(req.get_header_value("X-Token"));
+        if (slot == -1) return NULL;
+        if (outSlot != NULL) *outSlot = slot;
+        return users.search(sessions.table[slot].username);
+    };
 
     // register a new passenger
     server.Post("/api/register", [&](const httplib::Request &req, httplib::Response &res) {
@@ -2947,8 +3114,10 @@ void runWebServer(Train trains[], int &count, int maxTrains, TicketList &tickets
         } else {
             string token = makeToken();
             sessions.insert(token, u->username);
+            string notifs = drainNotificationsJson(u->username);
             answer = "{\"ok\":true,\"token\":" + jsonText(token) + ",\"name\":" + jsonText(u->name)
-                   + ",\"username\":" + jsonText(u->username) + ",\"role\":" + jsonText(u->role) + "}";
+                   + ",\"username\":" + jsonText(u->username) + ",\"role\":" + jsonText(u->role)
+                   + ",\"notifications\":" + notifs + "}";
         }
         res.set_content(answer, "application/json");
     });
@@ -2956,19 +3125,27 @@ void runWebServer(Train trains[], int &count, int maxTrains, TicketList &tickets
     // who is logged in with this token?
     server.Get("/api/me", [&](const httplib::Request &req, httplib::Response &res) {
         lock_guard<mutex> lock(appLock);
-        string username = sessions.find(req.get_header_value("X-Token"));
-        User* u = NULL;
-        if (username != "") {
-            u = users.search(username);
-        }
+        User* u = authUser(req);
         string answer;
         if (u == NULL) {
             answer = "{\"ok\":false}";
         } else {
+            string notifs = drainNotificationsJson(u->username);
             answer = "{\"ok\":true,\"name\":" + jsonText(u->name) + ",\"username\":" + jsonText(u->username)
-                   + ",\"role\":" + jsonText(u->role) + "}";
+                   + ",\"role\":" + jsonText(u->role) + ",\"notifications\":" + notifs + "}";
         }
         res.set_content(answer, "application/json");
+    });
+
+    // poll waiting notifications for the current user
+    server.Get("/api/notifications", [&](const httplib::Request &req, httplib::Response &res) {
+        lock_guard<mutex> lock(appLock);
+        User* u = authUser(req);
+        if (u == NULL) {
+            res.set_content("{\"ok\":false,\"notifications\":[]}", "application/json");
+            return;
+        }
+        res.set_content("{\"ok\":true,\"notifications\":" + drainNotificationsJson(u->username) + "}", "application/json");
     });
 
     // logout: forget the token
@@ -2978,22 +3155,771 @@ void runWebServer(Train trains[], int &count, int maxTrains, TicketList &tickets
         res.set_content("{\"ok\":true}", "application/json");
     });
 
-    // the list of trains (anyone can see it)
+    // trains list with optional sort (dep, fare, id), route filter (from, to), or binary search by id
     server.Get("/api/trains", [&](const httplib::Request &req, httplib::Response &res) {
         lock_guard<mutex> lock(appLock);
+        Train copy[50];
+        int n = count;
+        if (n > 50) n = 50;
+        for (int i = 0; i < n; i++) copy[i] = trains[i];
+
+        string sortMode = req.get_param_value("sort");
+        string from = req.get_param_value("from");
+        string to = req.get_param_value("to");
+        string idParam = req.get_param_value("id");
+
+        if (idParam != "") {
+            int targetId = parseIntSafe(idParam, -1);
+            for (int i = 0; i < n - 1; i++) {
+                for (int j = 0; j < n - i - 1; j++) {
+                    if (copy[j].id > copy[j + 1].id) {
+                        Train tmp = copy[j]; copy[j] = copy[j + 1]; copy[j + 1] = tmp;
+                    }
+                }
+            }
+            int low = 0, high = n - 1, foundPos = -1;
+            while (low <= high) {
+                int mid = (low + high) / 2;
+                if (copy[mid].id == targetId) { foundPos = mid; break; }
+                else if (copy[mid].id < targetId) low = mid + 1;
+                else high = mid - 1;
+            }
+            string answer = "{\"ok\":true,\"trains\":[";
+            if (foundPos != -1) answer += trainJson(copy[foundPos]);
+            answer += "]}";
+            res.set_content(answer, "application/json");
+            return;
+        }
+
+        if (sortMode == "dep") {
+            sortByDeparture(copy, n);
+        } else if (sortMode == "fare") {
+            sortByFare(copy, n);
+        }
+
         string answer = "{\"ok\":true,\"trains\":[";
-        for (int i = 0; i < count; i++) {
-            if (i > 0) answer += ",";
-            answer += "{\"id\":" + to_string(trains[i].id)
-                    + ",\"name\":" + jsonText(trains[i].name)
-                    + ",\"source\":" + jsonText(trains[i].source)
-                    + ",\"destination\":" + jsonText(trains[i].destination)
-                    + ",\"departure\":" + jsonText(timeString(trains[i].departure))
-                    + ",\"fare\":" + to_string(trains[i].fare)
-                    + ",\"seats\":" + to_string(trains[i].seats) + "}";
+        bool first = true;
+        for (int i = 0; i < n; i++) {
+            if (from != "" && copy[i].source != from) continue;
+            if (to != "" && copy[i].destination != to) continue;
+            if (!first) answer += ",";
+            answer += trainJson(copy[i]);
+            first = false;
         }
         answer += "]}";
         res.set_content(answer, "application/json");
+    });
+
+    // seat map for a train (2D array)
+    server.Get("/api/trains/seats", [&](const httplib::Request &req, httplib::Response &res) {
+        lock_guard<mutex> lock(appLock);
+        int id = parseIntSafe(req.get_param_value("id"), -1);
+        int pos = linearSearch(trains, count, id);
+        if (pos == -1) {
+            res.set_content("{\"ok\":false,\"message\":\"Train not found\"}", "application/json");
+            return;
+        }
+        bool taken[SEAT_ROWS][SEAT_COLS];
+        buildSeatGrid(tickets, id, taken);
+        int capacity = trains[pos].seats + tickets.countConfirmedByTrain(id);
+        int rows = (capacity + SEAT_COLS - 1) / SEAT_COLS;
+
+        string answer = "{\"ok\":true,\"train\":" + trainJson(trains[pos])
+                      + ",\"capacity\":" + to_string(capacity)
+                      + ",\"rows\":" + to_string(rows)
+                      + ",\"cols\":" + to_string(SEAT_COLS)
+                      + ",\"waitCount\":" + to_string(waitQueues[id].size)
+                      + ",\"seats\":[";
+        for (int s = 0; s < capacity; s++) {
+            if (s > 0) answer += ",";
+            bool isTaken = taken[s / SEAT_COLS][s % SEAT_COLS];
+            answer += "{\"index\":" + to_string(s)
+                    + ",\"label\":" + jsonText(seatText(s))
+                    + ",\"taken\":" + string(isTaken ? "true" : "false") + "}";
+        }
+        answer += "]}";
+        res.set_content(answer, "application/json");
+    });
+
+    // doubly linked list route of a train
+    server.Get("/api/trains/route", [&](const httplib::Request &req, httplib::Response &res) {
+        lock_guard<mutex> lock(appLock);
+        int id = parseIntSafe(req.get_param_value("id"), -1);
+        int pos = linearSearch(trains, count, id);
+        if (pos == -1) {
+            res.set_content("{\"ok\":false,\"message\":\"Train not found\"}", "application/json");
+            return;
+        }
+        int a = railMap.findStation(trains[pos].source);
+        int b = railMap.findStation(trains[pos].destination);
+        if (a == -1 || b == -1) {
+            res.set_content("{\"ok\":false,\"message\":\"Train stations are not on the map\"}", "application/json");
+            return;
+        }
+        int previous[MAX_STATIONS];
+        int km = railMap.dfsShortest(a, b, previous);
+        if (km == -1) {
+            res.set_content("{\"ok\":false,\"message\":\"No route found for this train\"}", "application/json");
+            return;
+        }
+
+        RouteList route;
+        buildRoute(route, railMap, previous, b);
+        string answer = "{\"ok\":true,\"train\":" + trainJson(trains[pos]) + ",\"totalKm\":" + to_string(km) + ",\"stops\":[";
+        RouteNode* cur = route.head;
+        bool first = true;
+        while (cur != NULL) {
+            if (!first) answer += ",";
+            answer += "{\"station\":" + jsonText(cur->station) + ",\"km\":" + to_string(cur->km) + "}";
+            first = false;
+            cur = cur->next;
+        }
+        answer += "]}";
+        route.clear();
+        res.set_content(answer, "application/json");
+    });
+
+    // circular linked list: next 3 departures after HHMM
+    server.Get("/api/departures/next", [&](const httplib::Request &req, httplib::Response &res) {
+        lock_guard<mutex> lock(appLock);
+        int t = parseIntSafe(req.get_param_value("time"), -1);
+        if (t < 0 || t > 2359 || t % 100 > 59) {
+            res.set_content("{\"ok\":false,\"message\":\"Enter time as HHMM (e.g. 0930 or 1430)\"}", "application/json");
+            return;
+        }
+        DepartureCircle circle;
+        for (int i = 0; i < count; i++) {
+            circle.insertSorted(trains[i].id, trains[i].name, trains[i].departure);
+        }
+        if (circle.head == NULL) {
+            res.set_content("{\"ok\":true,\"departures\":[]}", "application/json");
+            return;
+        }
+        DepartureNode* start = circle.head;
+        bool nextDay = true;
+        DepartureNode* temp = circle.head;
+        for (int i = 0; i < circle.size; i++) {
+            if (temp->departure >= t) {
+                start = temp;
+                nextDay = false;
+                break;
+            }
+            temp = temp->next;
+        }
+        int howMany = circle.size < 3 ? circle.size : 3;
+        DepartureNode* p = start;
+        string answer = "{\"ok\":true,\"after\":" + jsonText(timeString(t)) + ",\"departures\":[";
+        for (int i = 0; i < howMany; i++) {
+            if (i > 0) answer += ",";
+            answer += "{\"trainId\":" + to_string(p->trainId)
+                    + ",\"name\":" + jsonText(p->name)
+                    + ",\"departure\":" + jsonText(timeString(p->departure))
+                    + ",\"nextDay\":" + string(nextDay ? "true" : "false") + "}";
+            if (p->next->departure < p->departure) {
+                nextDay = true;
+            }
+            p = p->next;
+        }
+        answer += "]}";
+        circle.clear();
+        res.set_content(answer, "application/json");
+    });
+
+    // station graph: stations & tracks
+    server.Get("/api/network", [&](const httplib::Request &req, httplib::Response &res) {
+        lock_guard<mutex> lock(appLock);
+        string answer = "{\"ok\":true,\"stations\":[";
+        for (int i = 0; i < railMap.count; i++) {
+            if (i > 0) answer += ",";
+            answer += jsonText(railMap.names[i]);
+        }
+        answer += "],\"tracks\":[";
+        bool first = true;
+        for (int i = 0; i < railMap.count; i++) {
+            for (int j = i + 1; j < railMap.count; j++) {
+                if (railMap.graph[i][j] != 0) {
+                    if (!first) answer += ",";
+                    answer += "{\"from\":" + jsonText(railMap.names[i])
+                            + ",\"to\":" + jsonText(railMap.names[j])
+                            + ",\"km\":" + to_string(railMap.graph[i][j]) + "}";
+                    first = false;
+                }
+            }
+        }
+        answer += "]}";
+        res.set_content(answer, "application/json");
+    });
+
+    // route finder: BFS (fewest stops) or DFS shortest distance
+    server.Get("/api/route", [&](const httplib::Request &req, httplib::Response &res) {
+        lock_guard<mutex> lock(appLock);
+        string from = req.get_param_value("from");
+        string to = req.get_param_value("to");
+        string mode = req.get_param_value("mode");
+        int a = railMap.findStation(from);
+        int b = railMap.findStation(to);
+        if (a == -1 || b == -1) {
+            res.set_content("{\"ok\":false,\"message\":\"Station not found\"}", "application/json");
+            return;
+        }
+        if (a == b) {
+            res.set_content("{\"ok\":false,\"message\":\"Choose two different stations\"}", "application/json");
+            return;
+        }
+
+        int previous[MAX_STATIONS];
+        int km;
+        string kind;
+        if (mode == "fewest") {
+            km = railMap.bfs(a, b, previous);
+            kind = "fewest stops";
+        } else {
+            km = railMap.dfsShortest(a, b, previous);
+            kind = "shortest distance";
+        }
+        if (km == -1) {
+            res.set_content("{\"ok\":false,\"message\":\"No route found between these stations\"}", "application/json");
+            return;
+        }
+
+        RouteList route;
+        buildRoute(route, railMap, previous, b);
+        string pathJson = "[";
+        RouteNode* cur = route.head;
+        bool first = true;
+        while (cur != NULL) {
+            if (!first) pathJson += ",";
+            pathJson += "{\"station\":" + jsonText(cur->station) + ",\"km\":" + to_string(cur->km) + "}";
+            first = false;
+            cur = cur->next;
+        }
+        pathJson += "]";
+        route.clear();
+
+        int slot = -1;
+        if (authUser(req, &slot) != NULL && slot != -1) {
+            sessions.table[slot].searchHistory.push(from + " to " + to + " (" + kind + ", " + to_string(km) + " km)");
+        }
+
+        string answer = "{\"ok\":true,\"mode\":" + jsonText(kind)
+                      + ",\"tracks\":" + to_string(railMap.pathTracks(previous, b))
+                      + ",\"km\":" + to_string(km)
+                      + ",\"fare\":" + to_string(km * RATE_PER_KM)
+                      + ",\"path\":" + pathJson + "}";
+        res.set_content(answer, "application/json");
+    });
+
+    // recent route searches stack
+    server.Get("/api/searches", [&](const httplib::Request &req, httplib::Response &res) {
+        lock_guard<mutex> lock(appLock);
+        int slot = -1;
+        if (authUser(req, &slot) == NULL) {
+            res.set_content("{\"ok\":true,\"items\":[]}", "application/json");
+            return;
+        }
+        SearchStack &st = sessions.table[slot].searchHistory;
+        string answer = "{\"ok\":true,\"items\":[";
+        bool first = true;
+        for (int i = st.top; i >= 0; i--) {
+            if (!first) answer += ",";
+            answer += jsonText(st.items[i]);
+            first = false;
+        }
+        answer += "]}";
+        res.set_content(answer, "application/json");
+    });
+
+    server.Post("/api/searches/pop", [&](const httplib::Request &req, httplib::Response &res) {
+        lock_guard<mutex> lock(appLock);
+        int slot = -1;
+        if (authUser(req, &slot) == NULL) {
+            res.set_content("{\"ok\":false,\"message\":\"Sign in required\"}", "application/json");
+            return;
+        }
+        SearchStack &st = sessions.table[slot].searchHistory;
+        if (st.isEmpty()) {
+            res.set_content("{\"ok\":false,\"message\":\"No searches to remove\"}", "application/json");
+            return;
+        }
+        string removed = st.pop();
+        res.set_content("{\"ok\":true,\"removed\":" + jsonText(removed) + "}", "application/json");
+    });
+
+    // book a ticket
+    server.Post("/api/book", [&](const httplib::Request &req, httplib::Response &res) {
+        lock_guard<mutex> lock(appLock);
+        int slot = -1;
+        User* me = authUser(req, &slot);
+        if (me == NULL) {
+            res.set_content("{\"ok\":false,\"message\":\"Please sign in to book a ticket\"}", "application/json");
+            return;
+        }
+        int id = parseIntSafe(req.get_param_value("trainId"), -1);
+        int pos = linearSearch(trains, count, id);
+        if (pos == -1) {
+            res.set_content("{\"ok\":false,\"message\":\"Train not found\"}", "application/json");
+            return;
+        }
+        string travelClass = req.get_param_value("travelClass");
+        int fare = trains[pos].fare;
+        if (travelClass == "BUSINESS") {
+            fare = trains[pos].fare * 3 / 2;
+        } else {
+            travelClass = "ECONOMY";
+        }
+
+        string seatParam = req.get_param_value("seat");
+        string status = "WAITING";
+        int seat = -1;
+        if (trains[pos].seats > 0) {
+            bool taken[SEAT_ROWS][SEAT_COLS];
+            buildSeatGrid(tickets, id, taken);
+            int capacity = trains[pos].seats + tickets.countConfirmedByTrain(id);
+            if (seatParam == "" || seatParam == "auto") {
+                for (int s = 0; s < capacity; s++) {
+                    if (!taken[s / SEAT_COLS][s % SEAT_COLS]) {
+                        seat = s;
+                        break;
+                    }
+                }
+            } else {
+                seat = seatFromText(seatParam, capacity);
+                if (seat == -1) {
+                    res.set_content("{\"ok\":false,\"message\":\"Invalid seat selection\"}", "application/json");
+                    return;
+                }
+                if (taken[seat / SEAT_COLS][seat % SEAT_COLS]) {
+                    res.set_content("{\"ok\":false,\"message\":\"That seat is already booked\"}", "application/json");
+                    return;
+                }
+            }
+            if (seat == -1) {
+                res.set_content("{\"ok\":false,\"message\":\"No free seats available\"}", "application/json");
+                return;
+            }
+            trains[pos].seats--;
+            status = "CONFIRMED";
+        }
+
+        int bookedPnr = nextPnr;
+        tickets.addTicket(bookedPnr, me->name, id, trains[pos].source, trains[pos].destination,
+                          fare, status, me->username, seat, travelClass);
+        int queuePos = 0;
+        if (status == "WAITING") {
+            waitQueues[id].enqueue(bookedPnr);
+            queuePos = waitQueues[id].size;
+        }
+        sessions.table[slot].undoStack.push(bookedPnr);
+        nextPnr++;
+        saveData(trains, count, tickets);
+
+        Ticket* created = tickets.findByPnr(bookedPnr);
+        string msg = status == "CONFIRMED"
+            ? ("Confirmed! PNR " + to_string(bookedPnr) + ", seat " + seatText(seat))
+            : ("Train full. Added to waiting list at position #" + to_string(queuePos) + " (PNR " + to_string(bookedPnr) + ")");
+        res.set_content("{\"ok\":true,\"message\":" + jsonText(msg) + ",\"queuePos\":" + to_string(queuePos)
+                      + ",\"ticket\":" + ticketJson(created) + "}", "application/json");
+    });
+
+    // my tickets (optional sort=fare via insertionSortByFare)
+    server.Get("/api/tickets/my", [&](const httplib::Request &req, httplib::Response &res) {
+        lock_guard<mutex> lock(appLock);
+        int slot = -1;
+        User* me = authUser(req, &slot);
+        if (me == NULL) {
+            res.set_content("{\"ok\":false,\"message\":\"Sign in required\"}", "application/json");
+            return;
+        }
+        Ticket* arr[MAX_TICKETS];
+        int n = tickets.toArray(arr, MAX_TICKETS, me->username);
+        if (req.get_param_value("sort") == "fare" && n > 1) {
+            insertionSortByFare(arr, n);
+        }
+        string answer = "{\"ok\":true,\"tickets\":[";
+        for (int i = 0; i < n; i++) {
+            if (i > 0) answer += ",";
+            answer += ticketJson(arr[i]);
+        }
+        answer += "],\"undoStack\":[";
+        StackNode* sn = sessions.table[slot].undoStack.top;
+        bool first = true;
+        while (sn != NULL) {
+            if (!first) answer += ",";
+            answer += to_string(sn->pnr);
+            first = false;
+            sn = sn->next;
+        }
+        answer += "]}";
+        res.set_content(answer, "application/json");
+    });
+
+    // O(1) PNR hash map lookup
+    server.Get("/api/tickets/lookup", [&](const httplib::Request &req, httplib::Response &res) {
+        lock_guard<mutex> lock(appLock);
+        User* me = authUser(req);
+        if (me == NULL) {
+            res.set_content("{\"ok\":false,\"message\":\"Sign in required\"}", "application/json");
+            return;
+        }
+        int pnr = parseIntSafe(req.get_param_value("pnr"), -1);
+        Ticket* t = tickets.findByPnr(pnr);
+        if (t == NULL || (me->role != "ADMIN" && t->owner != me->username)) {
+            res.set_content("{\"ok\":false,\"message\":\"Ticket not found\"}", "application/json");
+            return;
+        }
+        res.set_content("{\"ok\":true,\"ticket\":" + ticketJson(t) + "}", "application/json");
+    });
+
+    // cancel a ticket
+    server.Post("/api/tickets/cancel", [&](const httplib::Request &req, httplib::Response &res) {
+        lock_guard<mutex> lock(appLock);
+        User* me = authUser(req);
+        if (me == NULL) {
+            res.set_content("{\"ok\":false,\"message\":\"Sign in required\"}", "application/json");
+            return;
+        }
+        int pnr = parseIntSafe(req.get_param_value("pnr"), -1);
+        string requiredOwner = (me->role == "ADMIN") ? "" : me->username;
+        string msg;
+        int promoted = -1;
+        bool ok = cancelTicketWeb(trains, count, tickets, waitQueues, sessions, pnr, requiredOwner, msg, promoted);
+        res.set_content("{\"ok\":" + string(ok ? "true" : "false") + ",\"message\":" + jsonText(msg)
+                      + ",\"promotedPnr\":" + to_string(promoted) + "}", "application/json");
+    });
+
+    // undo last booking (session UndoStack)
+    server.Post("/api/tickets/undo", [&](const httplib::Request &req, httplib::Response &res) {
+        lock_guard<mutex> lock(appLock);
+        int slot = -1;
+        User* me = authUser(req, &slot);
+        if (me == NULL) {
+            res.set_content("{\"ok\":false,\"message\":\"Sign in required\"}", "application/json");
+            return;
+        }
+        UndoStack &st = sessions.table[slot].undoStack;
+        if (st.isEmpty()) {
+            res.set_content("{\"ok\":false,\"message\":\"Nothing to undo\"}", "application/json");
+            return;
+        }
+        int pnr = st.pop();
+        string msg;
+        int promoted = -1;
+        bool ok = cancelTicketWeb(trains, count, tickets, waitQueues, sessions, pnr, "", msg, promoted);
+        if (ok) {
+            msg = "Undid booking PNR " + to_string(pnr) + (promoted != -1 ? ". PNR " + to_string(promoted) + " promoted." : "");
+        }
+        res.set_content("{\"ok\":" + string(ok ? "true" : "false") + ",\"message\":" + jsonText(msg) + "}", "application/json");
+    });
+
+    // admin overview: merge-sorted tickets, waiting queues, PNR hash buckets, passenger BST, most booked report
+    server.Get("/api/admin/overview", [&](const httplib::Request &req, httplib::Response &res) {
+        lock_guard<mutex> lock(appLock);
+        User* me = authUser(req);
+        if (me == NULL || me->role != "ADMIN") {
+            res.set_content("{\"ok\":false,\"message\":\"Admin access required\"}", "application/json");
+            return;
+        }
+
+        Ticket* arr[MAX_TICKETS];
+        Ticket* temp[MAX_TICKETS];
+        int tn = tickets.toArray(arr, MAX_TICKETS, "");
+        if (req.get_param_value("sort") == "fare" && tn > 1) {
+            mergeSort(arr, temp, 0, tn - 1);
+        }
+        string ticketsJson = "[";
+        for (int i = 0; i < tn; i++) {
+            if (i > 0) ticketsJson += ",";
+            ticketsJson += ticketJson(arr[i]);
+        }
+        ticketsJson += "]";
+
+        string waitJson = "[";
+        for (int i = 0; i < count; i++) {
+            if (i > 0) waitJson += ",";
+            waitJson += "{\"trainId\":" + to_string(trains[i].id)
+                      + ",\"trainName\":" + jsonText(trains[i].name)
+                      + ",\"pnrs\":[";
+            QueueNode* q = waitQueues[trains[i].id].front;
+            bool firstQ = true;
+            while (q != NULL) {
+                if (!firstQ) waitJson += ",";
+                waitJson += to_string(q->pnr);
+                firstQ = false;
+                q = q->next;
+            }
+            waitJson += "]}";
+        }
+        waitJson += "]";
+
+        string hashJson = "[";
+        bool firstH = true;
+        for (int i = 0; i < HASH_SIZE; i++) {
+            if (tickets.table[i] != NULL) {
+                if (!firstH) hashJson += ",";
+                hashJson += "{\"bucket\":" + to_string(i) + ",\"pnrs\":[";
+                HashNode* h = tickets.table[i];
+                bool firstN = true;
+                while (h != NULL) {
+                    if (!firstN) hashJson += ",";
+                    hashJson += to_string(h->pnr);
+                    firstN = false;
+                    h = h->next;
+                }
+                hashJson += "]}";
+                firstH = false;
+            }
+        }
+        hashJson += "]";
+
+        string paxJson = "[";
+        bool firstP = true;
+        collectInorderJson(users.tree.root, paxJson, firstP);
+        paxJson += "]";
+
+        string inArr = "[", preArr = "[", postArr = "[";
+        bool f0 = true, f1 = true, f2 = true;
+        collectTraversalNames(users.tree.root, 0, inArr, f0);
+        collectTraversalNames(users.tree.root, 1, preArr, f1);
+        collectTraversalNames(users.tree.root, 2, postArr, f2);
+        inArr += "]"; preArr += "]"; postArr += "]";
+
+        string searchUser = req.get_param_value("searchUser");
+        string searchJson = "null";
+        if (searchUser != "") {
+            int steps = 0;
+            PassengerNode* found = users.tree.search(searchUser, steps);
+            if (found != NULL) {
+                searchJson = "{\"found\":true,\"username\":" + jsonText(found->username)
+                           + ",\"name\":" + jsonText(found->name) + ",\"steps\":" + to_string(steps) + "}";
+            } else {
+                searchJson = "{\"found\":false,\"username\":" + jsonText(searchUser) + ",\"steps\":" + to_string(steps) + "}";
+            }
+        }
+
+        const int MAX_REPORT = 50;
+        int idx[MAX_REPORT], bookings[MAX_REPORT];
+        int rn = count > MAX_REPORT ? MAX_REPORT : count;
+        for (int i = 0; i < rn; i++) {
+            idx[i] = i;
+            bookings[i] = tickets.countByTrain(trains[i].id);
+        }
+        for (int i = 1; i < rn; i++) {
+            int kb = bookings[i], ki = idx[i], j = i - 1;
+            while (j >= 0 && bookings[j] < kb) {
+                bookings[j + 1] = bookings[j];
+                idx[j + 1] = idx[j];
+                j--;
+            }
+            bookings[j + 1] = kb;
+            idx[j + 1] = ki;
+        }
+        string reportJson = "[";
+        for (int i = 0; i < rn; i++) {
+            int t = idx[i];
+            int confirmed = tickets.countConfirmedByTrain(trains[t].id);
+            if (i > 0) reportJson += ",";
+            reportJson += "{\"trainId\":" + to_string(trains[t].id)
+                        + ",\"name\":" + jsonText(trains[t].name)
+                        + ",\"total\":" + to_string(bookings[i])
+                        + ",\"confirmed\":" + to_string(confirmed)
+                        + ",\"waiting\":" + to_string(bookings[i] - confirmed) + "}";
+        }
+        reportJson += "]";
+
+        string answer = "{\"ok\":true,\"tickets\":" + ticketsJson
+                      + ",\"waitingLists\":" + waitJson
+                      + ",\"hashBuckets\":" + hashJson
+                      + ",\"passengers\":" + paxJson
+                      + ",\"tree\":{\"height\":" + to_string(users.tree.height(users.tree.root))
+                      + ",\"count\":" + to_string(users.tree.countNodes(users.tree.root))
+                      + ",\"inorder\":" + inArr + ",\"preorder\":" + preArr + ",\"postorder\":" + postArr + "}"
+                      + ",\"userSearch\":" + searchJson
+                      + ",\"mostBooked\":" + reportJson + "}";
+        res.set_content(answer, "application/json");
+    });
+
+    // admin: add train
+    server.Post("/api/admin/trains/add", [&](const httplib::Request &req, httplib::Response &res) {
+        lock_guard<mutex> lock(appLock);
+        User* me = authUser(req);
+        if (me == NULL || me->role != "ADMIN") {
+            res.set_content("{\"ok\":false,\"message\":\"Admin access required\"}", "application/json");
+            return;
+        }
+        if (count >= maxTrains) {
+            res.set_content("{\"ok\":false,\"message\":\"Maximum train limit reached\"}", "application/json");
+            return;
+        }
+        string name = req.get_param_value("name");
+        string source = req.get_param_value("source");
+        string destination = req.get_param_value("destination");
+        int departure = parseIntSafe(req.get_param_value("departure"), -1);
+        int seats = parseIntSafe(req.get_param_value("seats"), -1);
+
+        if (name == "" || hasBar(name)) {
+            res.set_content("{\"ok\":false,\"message\":\"Invalid train name\"}", "application/json");
+            return;
+        }
+        int a = railMap.findStation(source);
+        int b = railMap.findStation(destination);
+        if (a == -1 || b == -1 || a == b) {
+            res.set_content("{\"ok\":false,\"message\":\"Choose two valid different stations\"}", "application/json");
+            return;
+        }
+        if (departure < 0 || departure > 2359 || departure % 100 > 59) {
+            res.set_content("{\"ok\":false,\"message\":\"Departure must be HHMM (e.g. 1430)\"}", "application/json");
+            return;
+        }
+        if (seats < 1 || seats > SEAT_ROWS * SEAT_COLS) {
+            res.set_content("{\"ok\":false,\"message\":\"Seats must be between 1 and 100\"}", "application/json");
+            return;
+        }
+        int previous[MAX_STATIONS];
+        int km = railMap.dfsShortest(a, b, previous);
+        if (km == -1) {
+            res.set_content("{\"ok\":false,\"message\":\"No track route connects those stations\"}", "application/json");
+            return;
+        }
+        int newId = 1;
+        while (linearSearch(trains, count, newId) != -1) newId++;
+        trains[count++] = {newId, name, source, destination, departure, km * RATE_PER_KM, seats};
+        saveTrains(trains, count);
+        res.set_content("{\"ok\":true,\"message\":\"Added train " + name + " (ID " + to_string(newId) + ")\"}", "application/json");
+    });
+
+    // admin: remove train
+    server.Post("/api/admin/trains/remove", [&](const httplib::Request &req, httplib::Response &res) {
+        lock_guard<mutex> lock(appLock);
+        User* me = authUser(req);
+        if (me == NULL || me->role != "ADMIN") {
+            res.set_content("{\"ok\":false,\"message\":\"Admin access required\"}", "application/json");
+            return;
+        }
+        int id = parseIntSafe(req.get_param_value("id"), -1);
+        int pos = linearSearch(trains, count, id);
+        if (pos == -1) {
+            res.set_content("{\"ok\":false,\"message\":\"Train not found\"}", "application/json");
+            return;
+        }
+        if (tickets.countByTrain(id) > 0) {
+            res.set_content("{\"ok\":false,\"message\":\"Train still has tickets. Cancel them first.\"}", "application/json");
+            return;
+        }
+        for (int i = pos; i < count - 1; i++) trains[i] = trains[i + 1];
+        count--;
+        saveTrains(trains, count);
+        res.set_content("{\"ok\":true,\"message\":\"Train removed\"}", "application/json");
+    });
+
+    // admin: add station
+    server.Post("/api/admin/stations/add", [&](const httplib::Request &req, httplib::Response &res) {
+        lock_guard<mutex> lock(appLock);
+        User* me = authUser(req);
+        if (me == NULL || me->role != "ADMIN") {
+            res.set_content("{\"ok\":false,\"message\":\"Admin access required\"}", "application/json");
+            return;
+        }
+        string name = req.get_param_value("name");
+        if (name == "" || hasBar(name) || name.find(' ') != string::npos) {
+            res.set_content("{\"ok\":false,\"message\":\"Station name must be one word without |\"}", "application/json");
+            return;
+        }
+        if (railMap.findStation(name) != -1) {
+            res.set_content("{\"ok\":false,\"message\":\"Station already exists\"}", "application/json");
+            return;
+        }
+        if (railMap.addStation(name) == -1) {
+            res.set_content("{\"ok\":false,\"message\":\"Station limit reached\"}", "application/json");
+            return;
+        }
+        saveStations(railMap);
+        res.set_content("{\"ok\":true,\"message\":\"Station added. Connect it with a track.\"}", "application/json");
+    });
+
+    // admin: add or update track
+    server.Post("/api/admin/tracks/save", [&](const httplib::Request &req, httplib::Response &res) {
+        lock_guard<mutex> lock(appLock);
+        User* me = authUser(req);
+        if (me == NULL || me->role != "ADMIN") {
+            res.set_content("{\"ok\":false,\"message\":\"Admin access required\"}", "application/json");
+            return;
+        }
+        string from = req.get_param_value("from");
+        string to = req.get_param_value("to");
+        int km = parseIntSafe(req.get_param_value("km"), -1);
+        int a = railMap.findStation(from);
+        int b = railMap.findStation(to);
+        if (a == -1 || b == -1 || a == b || km < 1 || km > 5000) {
+            res.set_content("{\"ok\":false,\"message\":\"Choose two different stations and distance 1..5000 km\"}", "application/json");
+            return;
+        }
+        bool existed = (railMap.graph[a][b] != 0);
+        railMap.addTrack(a, b, km);
+        updateFares(trains, count, railMap);
+        saveStations(railMap);
+        saveTrains(trains, count);
+        res.set_content("{\"ok\":true,\"message\":\"" + string(existed ? "Track updated" : "Track added") + " and fares recalculated\"}", "application/json");
+    });
+
+    // admin: remove station
+    server.Post("/api/admin/stations/remove", [&](const httplib::Request &req, httplib::Response &res) {
+        lock_guard<mutex> lock(appLock);
+        User* me = authUser(req);
+        if (me == NULL || me->role != "ADMIN") {
+            res.set_content("{\"ok\":false,\"message\":\"Admin access required\"}", "application/json");
+            return;
+        }
+        string name = req.get_param_value("name");
+        int index = railMap.findStation(name);
+        if (index == -1) {
+            res.set_content("{\"ok\":false,\"message\":\"Station not found\"}", "application/json");
+            return;
+        }
+        for (int i = 0; i < count; i++) {
+            if (trains[i].source == name || trains[i].destination == name) {
+                res.set_content("{\"ok\":false,\"message\":\"Train " + trains[i].name + " uses this station\"}", "application/json");
+                return;
+            }
+        }
+        StationGraph backup = railMap;
+        railMap.removeStation(index);
+        for (int i = 0; i < count; i++) {
+            int a = railMap.findStation(trains[i].source);
+            int b = railMap.findStation(trains[i].destination);
+            int previous[MAX_STATIONS];
+            if (a == -1 || b == -1 || railMap.dfsShortest(a, b, previous) == -1) {
+                railMap = backup;
+                res.set_content("{\"ok\":false,\"message\":\"Cannot remove: train " + trains[i].name + " would have no route\"}", "application/json");
+                return;
+            }
+        }
+        updateFares(trains, count, railMap);
+        saveStations(railMap);
+        saveTrains(trains, count);
+        res.set_content("{\"ok\":true,\"message\":\"Station removed\"}", "application/json");
+    });
+
+    // admin: delete passenger
+    server.Post("/api/admin/passengers/delete", [&](const httplib::Request &req, httplib::Response &res) {
+        lock_guard<mutex> lock(appLock);
+        User* me = authUser(req);
+        if (me == NULL || me->role != "ADMIN") {
+            res.set_content("{\"ok\":false,\"message\":\"Admin access required\"}", "application/json");
+            return;
+        }
+        string username = req.get_param_value("username");
+        User* u = users.search(username);
+        if (u == NULL || u->role != "PASSENGER") {
+            res.set_content("{\"ok\":false,\"message\":\"Passenger not found\"}", "application/json");
+            return;
+        }
+        if (tickets.countByOwner(username) > 0) {
+            res.set_content("{\"ok\":false,\"message\":\"Passenger still has tickets. Cancel them first.\"}", "application/json");
+            return;
+        }
+        users.remove(username);
+        saveUsers(users);
+        res.set_content("{\"ok\":true,\"message\":\"Passenger deleted\"}", "application/json");
     });
 
     cout << "Web server started. Open http://localhost:8080 in your browser." << endl;
@@ -3041,15 +3967,19 @@ int main(int argc, char* argv[]) {
     admin.role = "ADMIN";
     users.insert(admin);
 
-    // "railway web" starts the web server instead of the console menu
-    if (argc > 1 && string(argv[1]) == "web") {
 #ifdef WEB_SERVER
+    // web build starts the web server by default (pass "console" for the text menu)
+    if (argc == 1 || string(argv[1]) == "web") {
         runWebServer(trains, count, MAX, tickets, waitQueues, undoStack, users, railMap, nextPnr);
-#else
-        cout << "This build has no web server. Build it with -DWEB_SERVER (see the steps in the chat)." << endl;
-#endif
         return 0;
     }
+#else
+    // "railway web" starts the web server instead of the console menu
+    if (argc > 1 && string(argv[1]) == "web") {
+        cout << "This build has no web server. Build it with -DWEB_SERVER." << endl;
+        return 0;
+    }
+#endif
 
     int choice = -1;
     while (choice != 0) {
