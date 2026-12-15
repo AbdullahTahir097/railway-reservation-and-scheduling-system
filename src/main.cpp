@@ -2756,6 +2756,8 @@ void adminMenu(Train trains[], int &count, int maxTrains, TicketList &tickets, W
 }
 
 // ====================================================================
+// ACKNOWLEDGEMENT: This code below was built with assistance from Ai
+// ===================================================================
 // WEB SERVER (only built with -DWEB_SERVER)
 // The browser page asks, these functions answer with JSON text.
 // All the real work is done by the same classes as the console version.
