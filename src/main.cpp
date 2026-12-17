@@ -2343,7 +2343,7 @@ void passengerMenu(User* me, Train trains[], int count, TicketList &tickets, Wai
         cout << "16. View my recent route searches" << endl;
         cout << "17. Remove my last route search" << endl;
         cout << "18. View a train's seat map" << endl;
-        cout << "19. Find a train by its id (binary search)" << endl;
+        cout << "19. Find a train by its id " << endl;
         cout << "0. Logout" << endl;
         cout << "Enter your choice: ";
         choice = readNumber();
